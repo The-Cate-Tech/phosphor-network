@@ -1,0 +1,14 @@
+[package]
+name = "phosphor-network-helper"
+description = "Privileged helper for Phosphor Network: applies and clears the hotspot firewall rules. Run through polkit only."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+phosphor-netcore = { path = "../phosphor-netcore" }
+serde_json.workspace = true
+libc.workspace = true

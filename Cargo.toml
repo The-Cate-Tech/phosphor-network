@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = ["crates/phosphor-netcore", "crates/phosphor-network", "crates/phosphor-network-helper"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Dennis Walter Godowsky"]
+license = "GPL-3.0-or-later"
+repository = "https://github.com/The-Cate-Tech/phosphor-network"
+rust-version = "1.88"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

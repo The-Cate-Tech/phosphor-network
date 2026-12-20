@@ -1,0 +1,17 @@
+[package]
+name = "phosphor-network"
+description = "Phosphor Network & Hotspot Manager: share your wired connection as a Wi-Fi hotspot that can only leave through your VPN."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+phosphor-netcore = { path = "../phosphor-netcore" }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+serde.workspace = true
+serde_json.workspace = true
+dirs = "6"

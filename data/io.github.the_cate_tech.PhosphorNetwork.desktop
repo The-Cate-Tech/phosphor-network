@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Phosphor Network
+GenericName=Hotspot Manager
+Comment=Share your wired connection as a Wi-Fi hotspot that can only leave through your VPN
+Exec=phosphor-network
+Icon=io.github.the_cate_tech.PhosphorNetwork
+Terminal=false
+Categories=Network;Security;GTK;
+Keywords=hotspot;wifi;vpn;access point;kill switch;firewall;tethering;network;phosphor;
+StartupNotify=true
+StartupWMClass=io.github.the_cate_tech.PhosphorNetwork

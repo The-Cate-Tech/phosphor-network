@@ -1,0 +1,142 @@
+# Phosphor Network: what is known about Wi-Fi adapters as hotspots.
+#
+# The app asks the kernel what each radio supports. This file adds what
+# people have actually seen. To fix or add an entry, edit this file and
+# open a pull request with your adapter report attached
+# (Adapters > Save adapter report). Format: docs/ADAPTERS.md.
+#
+# tier:      "verified"       tested as a hotspot with this app by the maintainer
+#            "reported"       reported working by users or the driver's documentation
+#            "detected_only"  nothing known beyond what the kernel says
+#            "problem"        known to be unreliable or broken as a hotspot
+# ids:       optional; "pci:VVVV:DDDD" or "usb:VVVV:PPPP". Empty = whole driver.
+# ap_bands:  optional; limit the hotspot to these bands: "2.4", "5", "6".
+#
+# Nothing below is "verified" yet: no entry has been tested with this app
+# on real hardware. Entries move up as reports come in.
+
+# ---- Intel -----------------------------------------------------------
+[[quirk]]
+driver = "iwlwifi"
+tier = "reported"
+ap_bands = ["2.4"]
+note = "Intel cards host on 2.4 GHz only: the firmware marks 5 and 6 GHz channels as no-IR, so a hotspot can't start a network there."
+
+# ---- MediaTek --------------------------------------------------------
+[[quirk]]
+driver = "mt7921e"
+tier = "reported"
+ap_bands = ["2.4", "5"]
+note = "MediaTek MT7921/MT7922 (also sold as AMD RZ608/RZ616). Hosts on 2.4 and 5 GHz. No 6 GHz hosting."
+
+[[quirk]]
+driver = "mt7921u"
+tier = "reported"
+ap_bands = ["2.4", "5"]
+note = "USB MT7921AU. Hosts on 2.4 and 5 GHz. A common choice for a USB hotspot radio."
+
+[[quirk]]
+driver = "mt7925e"
+tier = "detected_only"
+ap_bands = ["2.4", "5"]
+note = "MediaTek MT7925 (Wi-Fi 7). The driver is young; test before relying on it."
+
+[[quirk]]
+driver = "mt76x2u"
+tier = "reported"
+note = "MediaTek MT7612U USB. Long-standing in-kernel driver with solid AP mode."
+
+[[quirk]]
+driver = "mt76x2e"
+tier = "reported"
+note = "MediaTek MT7612E PCIe. Long-standing in-kernel driver with solid AP mode."
+
+# ---- Qualcomm Atheros ------------------------------------------------
+[[quirk]]
+driver = "ath9k"
+tier = "reported"
+note = "Atheros 802.11n PCI/PCIe (many older TP-Link cards). The most dependable AP mode on Linux."
+
+[[quirk]]
+driver = "ath9k_htc"
+tier = "reported"
+ap_bands = ["2.4"]
+note = "Atheros AR9271 USB. Reliable, 2.4 GHz only, a handful of clients at most."
+
+[[quirk]]
+driver = "ath10k_pci"
+tier = "reported"
+note = "Qualcomm Atheros 802.11ac. Solid AP mode on 2.4 and 5 GHz."
+
+[[quirk]]
+driver = "ath11k_pci"
+tier = "detected_only"
+note = "Qualcomm Wi-Fi 6. AP mode depends on the chip and firmware; test it."
+
+[[quirk]]
+driver = "ath12k_pci"
+tier = "detected_only"
+note = "Qualcomm Wi-Fi 7. AP mode depends on the chip and firmware; test it."
+
+# ---- Realtek, in-kernel ----------------------------------------------
+[[quirk]]
+driver = "rtw89_8852ce"
+tier = "detected_only"
+note = "Realtek RTL8852CE (common on AM5 motherboards). In-kernel driver; AP mode is newer and less proven than Atheros or MediaTek. Test it."
+
+[[quirk]]
+driver = "rtw89_8852be"
+tier = "detected_only"
+note = "Realtek RTL8852BE. In-kernel driver; AP mode is less proven. Test it."
+
+[[quirk]]
+driver = "rtw89_8852ae"
+tier = "detected_only"
+note = "Realtek RTL8852AE. In-kernel driver; AP mode is less proven. Test it."
+
+[[quirk]]
+driver = "rtw88_8822ce"
+tier = "detected_only"
+note = "Realtek RTL8822CE. In-kernel driver; AP mode exists and is reported to work for a few clients."
+
+[[quirk]]
+driver = "rtw88_8821ce"
+tier = "detected_only"
+note = "Realtek RTL8821CE. In-kernel driver; AP mode exists but is lightly tested."
+
+[[quirk]]
+driver = "rtl8xxxu"
+tier = "problem"
+note = "Generic Realtek USB driver. AP mode is limited to a few chips and often unstable."
+
+# ---- Realtek, out-of-tree (DKMS) -------------------------------------
+[[quirk]]
+driver = "rtl88x2bu"
+tier = "problem"
+note = "Out-of-tree Realtek driver. AP mode is unreliable, and the module needs signing under Secure Boot."
+
+[[quirk]]
+driver = "rtl8821cu"
+tier = "problem"
+note = "Out-of-tree Realtek driver. AP mode is unreliable, and the module needs signing under Secure Boot."
+
+[[quirk]]
+driver = "8812au"
+tier = "problem"
+note = "Out-of-tree Realtek driver. AP mode is unreliable, and the module needs signing under Secure Boot."
+
+[[quirk]]
+driver = "rtl8812au"
+tier = "problem"
+note = "Out-of-tree Realtek driver. AP mode is unreliable, and the module needs signing under Secure Boot."
+
+# ---- Broadcom --------------------------------------------------------
+[[quirk]]
+driver = "brcmfmac"
+tier = "detected_only"
+note = "Broadcom FullMAC. AP mode works on many chips, usually on the same channel as any client connection."
+
+[[quirk]]
+driver = "wl"
+tier = "problem"
+note = "Broadcom's proprietary driver. No usable AP mode."

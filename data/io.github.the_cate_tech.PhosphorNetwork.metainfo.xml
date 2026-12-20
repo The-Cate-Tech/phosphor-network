@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>io.github.the_cate_tech.PhosphorNetwork</id>
+  <name>Phosphor Network</name>
+  <summary>A Wi-Fi hotspot that can only leave through your VPN</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.the_cate_tech">
+    <name>Dennis Walter Godowsky</name>
+  </developer>
+  <description>
+    <p>
+      Phosphor Network turns your PC's wired connection into a Wi-Fi hotspot for your
+      other devices, and makes sure their traffic can only reach the internet through
+      your VPN. If the VPN drops, devices lose internet instead of quietly falling back
+      to your real IP address.
+    </p>
+    <ul>
+      <li>VPN required by default, with a kill switch enforced in the kernel firewall</li>
+      <li>DNS for every device sent through the tunnel; IPv6 closed so nothing slips around it</li>
+      <li>A list of connected devices with data used, and one-click blocking</li>
+      <li>A panic switch that cuts all hotspot traffic at once</li>
+      <li>Works with any Wi-Fi adapter whose driver supports AP mode, with a shared list of known adapter behaviour</li>
+      <li>A deliberate Direct mode for plain sharing, clearly marked as not protected</li>
+    </ul>
+    <p>No telemetry. The app makes no network connections of its own.</p>
+  </description>
+  <launchable type="desktop-id">io.github.the_cate_tech.PhosphorNetwork.desktop</launchable>
+  <url type="homepage">https://github.com/The-Cate-Tech/phosphor-network</url>
+  <url type="bugtracker">https://github.com/The-Cate-Tech/phosphor-network/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-20">
+      <description><p>First release.</p></description>
+    </release>
+  </releases>
+</component>

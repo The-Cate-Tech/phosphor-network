@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- cable -->
+  <path d="M256 430 C256 470 250 490 236 512" stroke="#0b0d10" stroke-width="58" fill="none" stroke-linecap="butt"/>
+  <path d="M256 430 C256 470 250 490 236 512" stroke="#e3e6ec" stroke-width="3" fill="none" opacity="0.55" transform="translate(-22 0)"/>
+  <!-- strain relief: tapered boot with white ribs -->
+  <path d="M190 360 L322 360 L296 440 L216 440 Z" fill="#0b0d10" stroke="#e3e6ec" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M206 384 H306 M214 408 H298" stroke="#e3e6ec" stroke-width="4" opacity="0.7"/>
+  <!-- plug body -->
+  <rect x="80" y="60" width="352" height="310" rx="34" fill="#0b0d10" stroke="#e3e6ec" stroke-width="6"/>
+  <rect x="104" y="76" width="304" height="66" rx="12" fill="#171a21" stroke="#262b35" stroke-width="2"/>
+  <rect x="150" y="84" width="12" height="46" rx="3" fill="#e3e6ec" opacity="0.9"/><rect x="178" y="84" width="12" height="46" rx="3" fill="#e3e6ec" opacity="0.9"/><rect x="206" y="84" width="12" height="46" rx="3" fill="#e3e6ec" opacity="0.9"/><rect x="234" y="84" width="12" height="46" rx="3" fill="#e3e6ec" opacity="0.9"/><rect x="262" y="84" width="12" height="46" rx="3" fill="#e3e6ec" opacity="0.9"/><rect x="290" y="84" width="12" height="46" rx="3" fill="#e3e6ec" opacity="0.9"/><rect x="318" y="84" width="12" height="46" rx="3" fill="#e3e6ec" opacity="0.9"/><rect x="346" y="84" width="12" height="46" rx="3" fill="#e3e6ec" opacity="0.9"/>
+  <!-- latch clip on top -->
+  <path d="M196 60 L196 26 Q196 14 208 14 L304 14 Q316 14 316 26 L316 60" fill="#0b0d10" stroke="#e3e6ec" stroke-width="6" stroke-linejoin="round"/>
+  <!-- seam line under the word -->
+  <path d="M112 330 H400" stroke="#e3e6ec" stroke-width="3" opacity="0.45"/>
+  <text x="256" y="300" text-anchor="middle" font-family="Inter, 'Noto Sans', sans-serif" font-weight="700" font-size="64" letter-spacing="-1.5" fill="#4ade80">P-network</text>
+</svg>
