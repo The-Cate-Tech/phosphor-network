@@ -24,6 +24,10 @@ jobs:
       - name: Leak test (real packets, network namespaces)
         run: sudo tests/leak-test.sh target/debug/phosphor-network-helper
       - name: Offline proof (no network at all)
-        run: unshare -rn target/debug/phosphor-network --selftest
+        run: |
+          # Ubuntu 24.04 blocks unprivileged user namespaces through AppArmor;
+          # allow them on this throwaway runner so unshare -rn works as on Rocky.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          unshare -rn target/debug/phosphor-network --selftest
       - run: desktop-file-validate data/*.desktop
       - run: appstreamcli validate --no-net data/*.metainfo.xml
