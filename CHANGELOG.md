@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1 — 2026-12-21
+
+First release with downloads (0.1.0 was tagged but not released).
+
+- New icon in the Phosphor look: an Ethernet plug and cable on the dark tile, with
+  "Network" and a wrench in phosphor green. Used by the RPM, `install.sh` and the app window.
+
 ## 0.1.0 — 2026-12-20
 
 First release.

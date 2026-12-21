@@ -3,10 +3,10 @@
 # Copyright (C) 2026 Dennis Walter Godowsky
 """Write the Phosphor Network icon: an SVG plus every PNG size.
 
-The object: an Ethernet (RJ45) plug and its cable, drawn as a black modern
-version of itself with white accent lines (the clip, the contact pins, the
-strain relief). The word: "P-network" in phosphor green, Inter Bold,
-centred on the plug. At 16 and 24 px the word is dropped (Design Guide rule).
+The signature Phosphor dark tile with an Ethernet (RJ45) plug at the top and
+its cable running out the bottom. Between them: "Network" in phosphor green,
+Inter Bold, with a green wrench beside it. At 16 and 24 px the word and wrench
+are dropped (Design Guide rule).
 
     python3 tools/make-icon.py          # needs rsvg-convert for the PNGs
 """
@@ -24,37 +24,59 @@ WHITE = "#e3e6ec"
 EDGE = "#262b35"
 BLACK = "#0b0d10"
 FACE = "#171a21"
+TILE_TOP = "#1a1e27"
 
 
 def svg(with_word: bool) -> str:
-    word = (
-        f'<text x="256" y="300" text-anchor="middle" font-family="Inter, \'Noto Sans\', sans-serif" '
-        f'font-weight="700" font-size="64" letter-spacing="-1.5" fill="{GREEN}">P-network</text>'
-        if with_word
-        else ""
-    )
-    # Contact pins: eight white lines across the plug's front face.
+    """Dark Phosphor tile; an RJ45 plug at the top, its cable running out the
+    bottom, and between them "Network" in phosphor green with a green wrench."""
     pins = "".join(
-        f'<rect x="{150 + i * 28}" y="84" width="12" height="46" rx="3" fill="{WHITE}" opacity="0.9"/>'
+        f'<rect x="{190 + i * 18}" y="95" width="8" height="32" rx="2" fill="{WHITE}" opacity="0.9"/>'
         for i in range(8)
     )
+    if with_word:
+        middle = f"""
+  <g filter="url(#glow)">
+    <text x="216" y="306" text-anchor="middle" font-family="Inter, 'Noto Sans', 'DejaVu Sans', sans-serif"
+          font-weight="700" font-size="70" letter-spacing="-1" fill="{GREEN}">Network</text>
+    <g transform="translate(424 280) rotate(45)" fill="{GREEN}" mask="url(#notch)">
+      <rect x="-8" y="-4" width="16" height="64" rx="8"/>
+      <circle cx="0" cy="-22" r="24"/>
+    </g>
+  </g>"""
+    else:
+        middle = ""
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <!-- cable -->
-  <path d="M256 430 C256 470 250 490 236 512" stroke="{BLACK}" stroke-width="58" fill="none" stroke-linecap="butt"/>
-  <path d="M256 430 C256 470 250 490 236 512" stroke="{WHITE}" stroke-width="3" fill="none" opacity="0.55" transform="translate(-22 0)"/>
-  <!-- strain relief: tapered boot with white ribs -->
-  <path d="M190 360 L322 360 L296 440 L216 440 Z" fill="{BLACK}" stroke="{WHITE}" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M206 384 H306 M214 408 H298" stroke="{WHITE}" stroke-width="4" opacity="0.7"/>
-  <!-- plug body -->
-  <rect x="80" y="60" width="352" height="310" rx="34" fill="{BLACK}" stroke="{WHITE}" stroke-width="6"/>
-  <rect x="104" y="76" width="304" height="66" rx="12" fill="{FACE}" stroke="{EDGE}" stroke-width="2"/>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="{TILE_TOP}"/><stop offset="1" stop-color="{BLACK}"/>
+    </linearGradient>
+    <mask id="notch" maskUnits="userSpaceOnUse" x="-60" y="-60" width="120" height="140">
+      <rect x="-60" y="-60" width="120" height="140" fill="white"/>
+      <rect x="-9" y="-60" width="18" height="36" fill="black"/>
+    </mask>
+    <filter id="glow" x="-20%" y="-40%" width="140%" height="180%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="104" fill="url(#tile)"/>
+  <!-- cable out the bottom -->
+  <path d="M256 400 C256 440 250 470 236 496" stroke="#050608" stroke-width="40" fill="none"/>
+  <path d="M243 400 C243 440 237 470 223 496" stroke="{WHITE}" stroke-width="3" fill="none" opacity="0.4"/>
+  <!-- strain relief boot -->
+  <path d="M206 356 L306 356 L290 412 L222 412 Z" fill="#050608" stroke="{EDGE}" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M220 376 H292 M226 394 H286" stroke="{WHITE}" stroke-width="3" opacity="0.5"/>
+  <!-- RJ45 plug at the top -->
+  <path d="M222 84 L222 64 Q222 56 230 56 L282 56 Q290 56 290 64 L290 84" fill="#050608" stroke="{EDGE}" stroke-width="5"/>
+  <rect x="168" y="82" width="176" height="92" rx="16" fill="#050608" stroke="{EDGE}" stroke-width="5"/>
+  <rect x="182" y="90" width="148" height="44" rx="6" fill="{FACE}"/>
   {pins}
-  <!-- latch clip on top -->
-  <path d="M196 60 L196 26 Q196 14 208 14 L304 14 Q316 14 316 26 L316 60" fill="{BLACK}" stroke="{WHITE}" stroke-width="6" stroke-linejoin="round"/>
-  <!-- seam line under the word -->
-  <path d="M112 330 H400" stroke="{WHITE}" stroke-width="3" opacity="0.45"/>
-  {word}
+  <rect x="196" y="174" width="120" height="20" fill="#050608" stroke="{EDGE}" stroke-width="4"/>
+  <!-- the cable between plug and boot, behind the word -->
+  <path d="M256 194 L256 356" stroke="#050608" stroke-width="30" opacity="{"0.55" if with_word else "1"}"/>
+  {middle}
 </svg>
 """
 

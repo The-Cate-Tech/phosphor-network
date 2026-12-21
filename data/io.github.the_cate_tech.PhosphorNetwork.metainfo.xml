@@ -31,6 +31,7 @@
   <url type="bugtracker">https://github.com/The-Cate-Tech/phosphor-network/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.1" date="2026-12-21"/>
     <release version="0.1.0" date="2026-12-20">
       <description><p>First release.</p></description>
     </release>

@@ -3,14 +3,14 @@
 #
 # Builds offline from the vendored source tarball:
 #   dnf install rpm-build cargo rust gtk4-devel libadwaita-devel desktop-file-utils
-#   rpmbuild -ta phosphor-network-0.1.0-vendored.tar.gz
+#   rpmbuild -ta phosphor-network-0.1.1-vendored.tar.gz
 #
 # The vendored tarball is made with `cargo vendor` (see docs/DECISIONS.md D14).
 
 %global debug_package %{nil}
 
 Name:           phosphor-network
-Version:        0.1.0
+Version:        0.1.1
 Release:        1%{?dist}
 Summary:        A Wi-Fi hotspot that can only leave through your VPN
 License:        GPL-3.0-or-later AND MIT AND Apache-2.0
@@ -81,5 +81,8 @@ fi
 %{_datadir}/icons/hicolor/*/apps/io.github.the_cate_tech.PhosphorNetwork.*
 
 %changelog
+* Mon Dec 21 2026 Dennis Walter Godowsky - 0.1.1-1
+- New icon: Ethernet plug and cable, "Network" and a wrench in phosphor green.
+
 * Sun Dec 20 2026 Dennis Walter Godowsky - 0.1.0-1
 - First release.
