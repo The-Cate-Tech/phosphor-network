@@ -105,6 +105,7 @@ phosphor-network --selftest
 | [LICENSING.md](docs/LICENSING.md) | Every dependency and how it's used |
 | [DECISIONS.md](docs/DECISIONS.md) | Numbered decisions, with reasons |
 | [TESTING.md](docs/TESTING.md) | Automated tests and the manual checklist |
+| [ROADMAP.md](docs/ROADMAP.md) | What's planned for 0.2 and later, and what's waiting on a decision |
 | [PHOSPHOR.md](docs/PHOSPHOR.md) | How Phosphor (the local-model assistant) will use it |
 
 ## License
