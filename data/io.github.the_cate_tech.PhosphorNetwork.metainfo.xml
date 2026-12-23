@@ -3,11 +3,11 @@
 <component type="desktop-application">
   <id>io.github.the_cate_tech.PhosphorNetwork</id>
   <name>Phosphor Network</name>
-  <summary>A Wi-Fi hotspot that can only leave through your VPN</summary>
+  <summary>Share Wi-Fi through your VPN</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <developer id="io.github.the_cate_tech">
-    <name>Dennis Walter Godowsky</name>
+    <name>Dennis Godowsky (Cate-Tech)</name>
   </developer>
   <description>
     <p>
@@ -30,10 +30,34 @@
   <url type="homepage">https://github.com/The-Cate-Tech/phosphor-network</url>
   <url type="bugtracker">https://github.com/The-Cate-Tech/phosphor-network/issues</url>
   <content_rating type="oars-1.1"/>
+  <screenshots>
+    <screenshot type="default">
+      <caption>See at a glance whether your devices are protected</caption>
+      <image type="source" width="808" height="908">https://raw.githubusercontent.com/The-Cate-Tech/phosphor-network/main/docs/screenshots/hotspot.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Block a device with one click</caption>
+      <image type="source" width="808" height="908">https://raw.githubusercontent.com/The-Cate-Tech/phosphor-network/main/docs/screenshots/devices.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Check what each Wi-Fi adapter can do</caption>
+      <image type="source" width="808" height="908">https://raw.githubusercontent.com/The-Cate-Tech/phosphor-network/main/docs/screenshots/adapters.png</image>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#8ff0b5</color>
+    <color type="primary" scheme_preference="dark">#17613c</color>
+  </branding>
   <releases>
-    <release version="0.1.1" date="2026-12-21"/>
+    <release version="0.1.1" date="2026-12-21">
+      <description>
+        <p>New icon: an Ethernet plug on a dark tile. This is the first release with downloads.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-20">
-      <description><p>First release.</p></description>
+      <description>
+        <p>First release: a hotspot whose devices reach the internet only through your VPN, a list of connected devices, and a panic switch.</p>
+      </description>
     </release>
   </releases>
 </component>

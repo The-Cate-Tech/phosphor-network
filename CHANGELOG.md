@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Store listing: shorter summary, brand colours and pictures.
+
 ## 0.1.1 — 2026-12-21
 
 First release with downloads (0.1.0 was tagged but not released).
