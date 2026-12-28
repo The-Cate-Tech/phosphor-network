@@ -64,7 +64,13 @@ pub fn list_in(sys_class_net: &Path) -> Vec<Iface> {
         let kind = if devtype == "wireguard" {
             Kind::WireGuard
         } else if p.join("tun_flags").exists() {
-            Kind::Tun
+            // A tap device plugged into a bridge is a virtual machine's
+            // network card, not a VPN.
+            if p.join("master").exists() || p.join("brport").exists() {
+                Kind::Other
+            } else {
+                Kind::Tun
+            }
         } else if devtype == "wlan" || p.join("wireless").exists() || p.join("phy80211").exists() {
             Kind::Wifi
         } else if link_type.trim() == "1" && devtype.is_empty() && p.join("device").exists() {
@@ -137,7 +143,7 @@ pub fn guess_uplink(ifaces: &[Iface]) -> Option<String> {
         .filter(|i| i.kind == Kind::Ethernet)
         .map(|i| i.name.clone())
         .collect();
-    let table = fs::read_to_string("/proc/net/route").unwrap_or_default();
+    let table = crate::read_host(Path::new("/proc/net/route")).unwrap_or_default();
     parse_default_route(&table, &wired).or_else(|| {
         ifaces
             .iter()
@@ -165,21 +171,35 @@ pub fn guess_vpn(ifaces: &[Iface], internet_dev: Option<&str>) -> Option<String>
         .map(|i| i.name.clone())
 }
 
-/// First usable IPv4 nameserver in resolv.conf-style text. Loopback
+/// The usable IPv4 nameservers in resolv.conf-style text. Loopback
 /// addresses (a local stub resolver) are skipped: hotspot devices can't
 /// use them.
-pub fn parse_nameserver(resolv_conf: &str) -> Option<String> {
+pub fn parse_nameservers(resolv_conf: &str) -> Vec<String> {
     resolv_conf
         .lines()
         .filter_map(|l| l.trim().strip_prefix("nameserver"))
         .filter_map(|rest| rest.trim().parse::<std::net::Ipv4Addr>().ok())
-        .find(|ip| !ip.is_loopback() && !ip.is_unspecified())
+        .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
         .map(|ip| ip.to_string())
+        .collect()
+}
+
+/// Does traffic to this address leave through `dev`? The kill switch drops
+/// everything else, so a DNS server that isn't reached through the VPN
+/// (your router's, say) would leave hotspot devices without DNS.
+pub fn routed_through(ip: &str, dev: &str) -> bool {
+    ip.parse::<std::net::Ipv4Addr>().is_ok()
+        && crate::run("ip", &["-4", "route", "get", ip])
+            .ok()
+            .and_then(|o| parse_route_dev(&o))
+            .as_deref()
+            == Some(dev)
 }
 
 /// The DNS server the VPN handed out, if it can be found:
 /// NetworkManager's record for the VPN interface first, then systemd's
-/// upstream list, then /etc/resolv.conf.
+/// upstream list, then /etc/resolv.conf. Only servers that are really
+/// reached through the VPN count.
 pub fn guess_vpn_dns(vpn: &str) -> Option<String> {
     if crate::validate::iface(vpn).is_err() {
         return None;
@@ -188,19 +208,17 @@ pub fn guess_vpn_dns(vpn: &str) -> Option<String> {
         // "10.2.0.1 | 10.2.0.2" or one per line
         for part in out.split(['|', '\n']) {
             if let Ok(ip) = part.trim().parse::<std::net::Ipv4Addr>() {
-                if !ip.is_loopback() {
+                if !ip.is_loopback() && routed_through(&ip.to_string(), vpn) {
                     return Some(ip.to_string());
                 }
             }
         }
     }
     for path in ["/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"] {
-        if let Some(ip) = fs::read_to_string(path)
-            .ok()
-            .as_deref()
-            .and_then(parse_nameserver)
-        {
-            return Some(ip);
+        for ip in parse_nameservers(&crate::read_host(Path::new(path)).unwrap_or_default()) {
+            if routed_through(&ip, vpn) {
+                return Some(ip);
+            }
         }
     }
     None
@@ -276,7 +294,22 @@ mod tests {
             ],
             &[],
         );
+        fake(
+            &root,
+            "vnet0",
+            &[
+                ("type", "1\n"),
+                ("tun_flags", "0x1002\n"),
+                ("operstate", "unknown\n"),
+            ],
+            &["master"],
+        );
         let l = list_in(&root);
+        assert_eq!(
+            l.iter().find(|i| i.name == "vnet0").unwrap().kind,
+            Kind::Other,
+            "a virtual machine's tap is not a VPN"
+        );
         let kind = |n: &str| l.iter().find(|i| i.name == n).unwrap().kind;
         assert!(l.iter().all(|i| i.name != "lo"));
         assert_eq!(kind("eno1"), Kind::Ethernet);
@@ -321,15 +354,14 @@ mod tests {
     #[test]
     fn nameserver_parsing() {
         assert_eq!(
-            parse_nameserver(
+            parse_nameservers(
                 "# made by NM\nsearch lan\nnameserver 127.0.0.53\nnameserver 10.2.0.1\n"
-            )
-            .as_deref(),
-            Some("10.2.0.1")
+            ),
+            vec!["10.2.0.1"]
         );
         assert_eq!(
-            parse_nameserver("nameserver ::1\nnameserver 127.0.0.1\n"),
-            None
+            parse_nameservers("nameserver ::1\nnameserver 127.0.0.1\n"),
+            Vec::<String>::new()
         );
     }
 }

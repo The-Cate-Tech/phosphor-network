@@ -8,7 +8,7 @@
 
 use glib::prelude::*;
 use gtk::{gio, glib};
-use phosphor_netcore::hotspot::{Config, Security, CONNECTION_ID};
+use phosphor_netcore::hotspot::{self, Config, Security, CONNECTION_ID};
 use std::collections::HashMap;
 
 type Section = HashMap<String, glib::Variant>;
@@ -33,7 +33,9 @@ fn random_uuid() -> Result<String, String> {
 }
 
 /// The NetworkManager settings for the hotspot, as `a{sa{sv}}`.
-pub fn connection_settings(cfg: &Config, uuid: &str) -> glib::Variant {
+/// `owner`: save it as this user's own connection instead of a system-wide
+/// one (no password needed on Debian; the hotspot then stops at logout).
+pub fn connection_settings(cfg: &Config, uuid: &str, owner: Option<&str>) -> glib::Variant {
     let s = |v: &str| v.to_variant();
     let mut con = Section::new();
     con.insert("id".into(), s(CONNECTION_ID));
@@ -43,6 +45,13 @@ pub fn connection_settings(cfg: &Config, uuid: &str) -> glib::Variant {
     // Never start by itself (at boot, on resume). The hotspot only comes
     // up from this app, after the firewall rules are loaded.
     con.insert("autoconnect".into(), false.to_variant());
+
+    if let Some(user) = owner {
+        con.insert(
+            "permissions".into(),
+            vec![format!("user:{user}:")].to_variant(),
+        );
+    }
 
     let mut wifi = Section::new();
     wifi.insert(
@@ -55,12 +64,15 @@ pub fn connection_settings(cfg: &Config, uuid: &str) -> glib::Variant {
     let mut sec = Section::new();
     sec.insert("key-mgmt".into(), s(cfg.security.key_mgmt()));
     sec.insert("psk".into(), s(&cfg.passphrase));
-    if cfg.security == Security::Wpa2 {
-        // WPA2 with AES only: no WPA1, no TKIP.
-        sec.insert("proto".into(), vec!["rsn"].to_variant());
-        sec.insert("pairwise".into(), vec!["ccmp"].to_variant());
-        sec.insert("group".into(), vec!["ccmp"].to_variant());
+    if cfg.security == Security::Wpa3 {
+        // WPA3 requires protected management frames.
+        sec.insert("pmf".into(), 3i32.to_variant());
     }
+    // AES only: no WPA1, no TKIP. WPA3 needs this spelled out too: without
+    // it wpa_supplicant tries WPA1 as well and refuses to start.
+    sec.insert("proto".into(), vec!["rsn"].to_variant());
+    sec.insert("pairwise".into(), vec!["ccmp"].to_variant());
+    sec.insert("group".into(), vec!["ccmp"].to_variant());
 
     let mut ipv4 = Section::new();
     ipv4.insert("method".into(), s("shared"));
@@ -81,7 +93,13 @@ pub fn add_connection(cfg: &Config) -> Result<(), String> {
     cfg.check()?;
     let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
         .map_err(|e| format!("system bus: {}", e.message()))?;
-    let params = glib::Variant::tuple_from_iter([connection_settings(cfg, &random_uuid()?)]);
+    let owner = (!hotspot::may_save_for_everyone())
+        .then(|| glib::user_name().to_string_lossy().into_owned());
+    let params = glib::Variant::tuple_from_iter([connection_settings(
+        cfg,
+        &random_uuid()?,
+        owner.as_deref(),
+    )]);
     bus.call_sync(
         Some("org.freedesktop.NetworkManager"),
         "/org/freedesktop/NetworkManager/Settings",
@@ -89,12 +107,15 @@ pub fn add_connection(cfg: &Config) -> Result<(), String> {
         "AddConnection",
         Some(&params),
         None,
-        gio::DBusCallFlags::NONE,
-        30_000,
+        // Some distros (Debian) ask for a password here: allow the prompt,
+        // and allow time to answer it.
+        gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+        180_000,
         gio::Cancellable::NONE,
     )
     .map(|_| ())
-    .map_err(|e| {
+    .map_err(|mut e| {
+        gio::DBusError::strip_remote_error(&mut e);
         format!(
             "NetworkManager refused the hotspot settings: {}",
             e.message()
@@ -118,10 +139,14 @@ mod tests {
         };
         let uuid = random_uuid().unwrap();
         assert_eq!(uuid.len(), 36);
-        let v = connection_settings(&cfg, &uuid);
+        let v = connection_settings(&cfg, &uuid, Some("dennis"));
         assert_eq!(v.type_().as_str(), "a{sa{sv}}");
         let all: HashMap<String, HashMap<String, glib::Variant>> = v.get().unwrap();
         assert_eq!(all["connection"]["autoconnect"].get::<bool>(), Some(false));
+        assert_eq!(
+            all["connection"]["permissions"].get::<Vec<String>>(),
+            Some(vec!["user:dennis:".to_string()])
+        );
         assert_eq!(all["connection"]["id"].str(), Some(CONNECTION_ID));
         assert_eq!(all["802-11-wireless"]["ssid"].type_().as_str(), "ay");
         assert_eq!(all["802-11-wireless"]["mode"].str(), Some("ap"));

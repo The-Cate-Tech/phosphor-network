@@ -12,10 +12,13 @@
 //!                                       print the firewall rules for a plan
 //!                                       (MODE: vpn, direct or panic); loads nothing
 //!   phosphor-network --selftest         check the rule builder and the built-in adapter list
+//!   phosphor-network --setup-helper     AppImage/Flatpak only: install the root helper (asks for a password)
+//!   phosphor-network --remove-helper    AppImage/Flatpak only: take it out again
 //!   phosphor-network --version
 //!
 //! Nothing here needs root, and nothing here opens a network connection.
 
+mod helper;
 mod nm;
 mod settings;
 mod snapshot;
@@ -28,11 +31,18 @@ use phosphor_netcore::quirks::Quirks;
 use phosphor_netcore::rules::{self, Mode, Plan};
 use std::process::ExitCode;
 
+/// The name, version and maker, shown at the bottom of the window.
+pub const BYLINE: &str = concat!(
+    "Phosphor Network ",
+    env!("CARGO_PKG_VERSION"),
+    "  ·  By Dennis Godowsky, a.k.a. Cate-Tech"
+);
+
 fn help() -> String {
     include_str!("main.rs")
         .lines()
         .skip(2)
-        .take(15)
+        .take(17)
         .map(|l| l.trim_start_matches("//!").trim_start_matches(' '))
         .collect::<Vec<_>>()
         .join("\n")
@@ -88,6 +98,11 @@ fn selftest() -> Result<Vec<String>, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a != "--demo") {
+        // Command-line use: end quietly when the reader goes away
+        // (phosphor-network --status | head -1).
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     let json = args.iter().any(|a| a == "--json");
     let fail = |m: String| {
         eprintln!("phosphor-network: {m}");
@@ -95,7 +110,7 @@ fn main() -> ExitCode {
     };
     match args.first().map(String::as_str) {
         Some("--version") | Some("-V") => {
-            println!("Phosphor Network {}", env!("CARGO_PKG_VERSION"));
+            println!("{BYLINE}");
             ExitCode::SUCCESS
         }
         Some("--help") | Some("-h") => {
@@ -111,6 +126,20 @@ fn main() -> ExitCode {
             }
             Err(e) => fail(format!("selftest failed: {e}")),
         },
+        Some(a @ ("--setup-helper" | "--remove-helper")) => {
+            let done = if a == "--setup-helper" {
+                helper::setup()
+            } else {
+                helper::remove()
+            };
+            match done {
+                Ok(()) => {
+                    println!("Done.");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
+        }
         Some("--rules") => {
             let get = |i: usize| args.get(i).filter(|s| !s.is_empty() && *s != "-").cloned();
             let Some(mode) = get(1).and_then(|m| Mode::from_id(&m)) else {
@@ -138,7 +167,7 @@ fn main() -> ExitCode {
             }
         }
         Some("--status") => {
-            let s = snapshot::gather(None, &[]);
+            let s = snapshot::gather(&[], true);
             if json {
                 println!("{}", serde_json::to_string_pretty(&s.status).unwrap());
             } else {
@@ -147,7 +176,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("--devices") => {
-            let s = snapshot::gather(None, &settings::Settings::load().blocked);
+            let s = snapshot::gather(&settings::Settings::load().blocked, false);
             if json {
                 println!("{}", serde_json::to_string_pretty(&s.devices).unwrap());
             } else if s.devices.is_empty() {

@@ -320,9 +320,16 @@ pub fn hardware_in(sys: &Path, phy: &str) -> Hardware {
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_default();
     let id = id_from_modalias(&fs::read_to_string(dev.join("modalias")).unwrap_or_default());
+    // One card can carry two radios; keep only the interfaces of this one.
+    let mine = |e: &fs::DirEntry| {
+        fs::read_to_string(e.path().join("phy80211/name"))
+            .map(|n| n.trim() == phy)
+            .unwrap_or(true)
+    };
     let mut ifaces: Vec<String> = fs::read_dir(dev.join("net"))
         .map(|d| {
             d.flatten()
+                .filter(mine)
                 .map(|e| e.file_name().to_string_lossy().into_owned())
                 .collect()
         })
@@ -331,7 +338,7 @@ pub fn hardware_in(sys: &Path, phy: &str) -> Hardware {
     // Module taint flags: 'O' = out-of-tree, 'E' = unsigned.
     let module = driver.replace('-', "_");
     let taint =
-        fs::read_to_string(sys.join("module").join(&module).join("taint")).unwrap_or_default();
+        crate::read_host(&sys.join("module").join(&module).join("taint")).unwrap_or_default();
     Hardware {
         driver,
         id,
@@ -430,16 +437,26 @@ pub fn build(phy: Phy, hw: Hardware, quirks: &Quirks) -> Adapter {
 
 /// Detect every radio on this machine.
 pub fn detect(quirks: &Quirks) -> Result<Vec<Adapter>, String> {
-    let text = crate::run("iw", &["phy"]).map_err(|e| {
-        format!("{e} (the \"iw\" tool is needed to read what your Wi-Fi adapters can do)")
-    })?;
-    Ok(parse_iw_phy(&text)
+    let text = match crate::run("iw", &["phy"]) {
+        Ok(t) => t,
+        // The kernel's Wi-Fi layer isn't loaded: a PC without any adapter.
+        Err(e) if e.contains("nl80211 not found") => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(format!(
+                "{e} (the \"iw\" tool is needed to read what your Wi-Fi adapters can do)"
+            ))
+        }
+    };
+    let mut list: Vec<Adapter> = parse_iw_phy(&text)
         .into_iter()
         .map(|phy| {
             let hw = hardware_in(Path::new("/sys"), &phy.name);
             build(phy, hw, quirks)
         })
-        .collect())
+        .collect();
+    // iw lists the newest radio first; keep a steady, readable order.
+    list.sort_by(|a, b| a.iface().cmp(&b.iface()));
+    Ok(list)
 }
 
 /// Remove anything that looks like a MAC address from free text.
@@ -479,7 +496,7 @@ pub fn redact(text: &str) -> String {
 /// numbers, no hostname, no network names.
 pub fn report(adapters: &[Adapter], raw_iw_phy: &str) -> String {
     let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-    let os = fs::read_to_string("/etc/os-release")
+    let os = crate::read_host(Path::new("/etc/os-release"))
         .unwrap_or_default()
         .lines()
         .find_map(|l| l.strip_prefix("PRETTY_NAME="))

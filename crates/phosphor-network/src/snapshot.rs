@@ -4,6 +4,7 @@
 //! devices. Gathered off the UI thread every few seconds. Read-only and
 //! unprivileged.
 
+use crate::helper::{self, Installed};
 use phosphor_netcore::adapters::{self, Adapter};
 use phosphor_netcore::devices::{self, Device};
 use phosphor_netcore::ifaces::{self, Iface};
@@ -11,6 +12,8 @@ use phosphor_netcore::quirks::Quirks;
 use phosphor_netcore::state::State;
 use phosphor_netcore::status::{self, Observed, Status};
 use phosphor_netcore::{hotspot, rules};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
@@ -23,6 +26,80 @@ pub struct Snapshot {
     pub state: Option<State>,
     pub status: Status,
     pub devices: Vec<Device>,
+    pub helper: Installed,
+    pub has_dnsmasq: bool,
+    /// Why the adapter can't host, if it takes the person to fix it.
+    pub wifi_blocker: Option<&'static str>,
+}
+
+/// Facts that rarely change. Looking them up means starting several
+/// programs, so they are kept for half a minute, or until a Wi-Fi radio or
+/// network interface comes or goes.
+#[derive(Clone)]
+struct Slow {
+    at: Instant,
+    key: String,
+    adapters: Result<Vec<Adapter>, String>,
+    helper: Installed,
+    has_dnsmasq: bool,
+    wifi_blocker: Option<&'static str>,
+}
+static SLOW: Mutex<Option<Slow>> = Mutex::new(None);
+
+/// Quiet questions to the helper: the DHCP names, and whether the rules
+/// are really loaded. Asked now and then, never with a prompt.
+#[derive(Default)]
+struct Asked {
+    /// Not allowed here (for example over SSH): stop asking.
+    refused: bool,
+    leases: Option<(Instant, String)>,
+    /// When it was checked, for which load of the rules, and the answer.
+    check: Option<(Instant, u64, bool)>,
+}
+static ASKED: Mutex<Asked> = Mutex::new(Asked {
+    refused: false,
+    leases: None,
+    check: None,
+});
+
+pub fn forget_slow_facts() {
+    *SLOW.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn slow_facts(ifaces: &[Iface]) -> Slow {
+    let mut key: Vec<String> = std::fs::read_dir("/sys/class/ieee80211")
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    key.sort();
+    key.extend(ifaces.iter().map(|i| i.name.clone()));
+    let key = key.join(" ");
+    let mut slot = SLOW.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = slot.as_ref() {
+        if s.key == key && s.at.elapsed() < Duration::from_secs(30) {
+            return s.clone();
+        }
+    }
+    let (quirks, _problems) = Quirks::load(&quirk_files());
+    let adapters = adapters::detect(&quirks);
+    let wifi_blocker = adapters
+        .iter()
+        .flatten()
+        .find(|a| a.can_host())
+        .and_then(|a| hotspot::blocker(a.iface()?));
+    let fresh = Slow {
+        at: Instant::now(),
+        key,
+        wifi_blocker,
+        adapters,
+        helper: helper::installed(),
+        has_dnsmasq: phosphor_netcore::has_program("dnsmasq"),
+    };
+    *slot = Some(fresh.clone());
+    fresh
 }
 
 pub fn quirk_files() -> Vec<std::path::PathBuf> {
@@ -35,36 +112,86 @@ pub fn quirk_files() -> Vec<std::path::PathBuf> {
     v
 }
 
-pub fn gather(leases_text: Option<&str>, blocked: &[String]) -> Snapshot {
-    let (quirks, _problems) = Quirks::load(&quirk_files());
-    let (adapters, adapter_error) = match adapters::detect(&quirks) {
+/// `ask` allows the quiet helper questions (the window does, the
+/// command-line options don't).
+pub fn gather(blocked: &[String], ask: bool) -> Snapshot {
+    let ifaces = ifaces::list();
+    let slow = slow_facts(&ifaces);
+    let (adapters, adapter_error) = match slow.adapters {
         Ok(a) => (a, None),
         Err(e) => (Vec::new(), Some(e)),
     };
-    let ifaces = ifaces::list();
     let internet_dev = ifaces::internet_dev();
-    let nm_running = hotspot::nm_running();
-    let hotspot_iface = if nm_running {
-        hotspot::active_iface()
-    } else {
-        None
-    };
     let state = State::read();
+    let hotspot_iface = hotspot::active_iface(state.as_ref().map(|s| s.plan.hotspot.as_str()));
     let vpn_up = state
         .as_ref()
         .and_then(|s| s.plan.vpn.as_ref())
         .map(|v| ifaces.iter().any(|i| i.name == *v && i.is_up()))
         .unwrap_or(false);
+
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut rules_missing = false;
+    if let (Some(st), true) = (&state, slow.helper == Installed::Yes) {
+        let known = asked.check.filter(|(at, load, _)| {
+            *load == st.applied_at && at.elapsed() < Duration::from_secs(30)
+        });
+        rules_missing = match known {
+            Some((_, _, missing)) => missing,
+            None if ask && !asked.refused => match helper::quiet("check") {
+                Some(a) => {
+                    let missing = a.trim() == "missing";
+                    asked.check = Some((Instant::now(), st.applied_at, missing));
+                    missing
+                }
+                None => {
+                    asked.refused = true;
+                    false
+                }
+            },
+            None => false,
+        };
+    }
     let status = status::compute(
         state.as_ref(),
         &Observed {
             hotspot_iface: hotspot_iface.clone(),
             vpn_up,
             internet_dev: internet_dev.clone(),
+            rules_missing,
         },
     );
+    // While rules are loaded, they say who is blocked; the settings don't.
+    let blocked = match &state {
+        Some(s) => &s.plan.blocked,
+        None => blocked,
+    };
     let devices = match &hotspot_iface {
-        Some(i) => devices::current(i, leases_text, blocked),
+        Some(i) => {
+            let mut list =
+                devices::current(i, asked.leases.as_ref().map(|l| l.1.as_str()), blocked);
+            let nameless = list.iter().any(|d| d.hostname.is_none() && !d.blocked);
+            let old = asked
+                .leases
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(20));
+            if ask
+                && nameless
+                && old
+                && !asked.refused
+                && state.is_some()
+                && slow.helper == Installed::Yes
+            {
+                match helper::quiet("leases") {
+                    Some(text) => {
+                        list = devices::current(i, Some(&text), blocked);
+                        asked.leases = Some((Instant::now(), text));
+                    }
+                    None => asked.refused = true,
+                }
+            }
+            list
+        }
         None => Vec::new(),
     };
     Snapshot {
@@ -72,11 +199,14 @@ pub fn gather(leases_text: Option<&str>, blocked: &[String]) -> Snapshot {
         adapter_error,
         ifaces,
         internet_dev,
-        nm_running,
+        nm_running: hotspot::nm_running(),
         hotspot_iface,
         state,
         status,
         devices,
+        helper: slow.helper,
+        has_dnsmasq: slow.has_dnsmasq,
+        wifi_blocker: slow.wifi_blocker,
     }
 }
 
@@ -146,8 +276,12 @@ pub fn demo() -> Snapshot {
             plan,
             before_panic: None,
             applied_at: 0,
+            saved_rp_filter: None,
         }),
         status: Status::Protected,
+        helper: Installed::Yes,
+        has_dnsmasq: true,
+        wifi_blocker: None,
         devices: vec![
             dev(
                 "3c:52:a1:0f:9e:77",

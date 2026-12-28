@@ -7,10 +7,14 @@
 #   ./install.sh               build (as you) and install (asks for sudo)
 #   ./install.sh --uninstall   remove everything this script installed
 #
-# Rocky/RHEL 10, Fedora:
-#   sudo dnf install cargo rust gtk4-devel libadwaita-devel NetworkManager iw nftables polkit
-# Debian/Ubuntu:
-#   sudo apt install cargo libgtk-4-dev libadwaita-1-dev network-manager iw nftables policykit-1
+# Rocky/RHEL 10 (the first line turns on the CRB repository, which has the GTK build files):
+#   sudo dnf config-manager --set-enabled crb
+# Rocky/RHEL 10 and Fedora:
+#   sudo dnf install cargo rust gtk4-devel libadwaita-devel NetworkManager-wifi dnsmasq iw nftables polkit
+# Arch:
+#   sudo pacman -S --needed rust gcc pkgconf gtk4 libadwaita networkmanager dnsmasq iw nftables polkit
+# Debian 13 / Ubuntu 24.04 (their own Rust is too old: use rustup, or the AppImage):
+#   sudo apt install gcc pkg-config libgtk-4-dev libadwaita-1-dev network-manager dnsmasq-base iw nftables pkexec
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -43,9 +47,17 @@ if [ "${1:-}" = "--uninstall" ]; then
   exit 0
 fi
 
-for tool in cargo nmcli iw nft pkexec; do
+PATH="$PATH:/usr/sbin:/sbin"   # Debian keeps iw, nft and dnsmasq there
+for tool in cargo nmcli iw nft dnsmasq pkexec; do
   command -v "$tool" >/dev/null || { echo "Missing: $tool (see the top of this script for the packages)"; exit 1; }
 done
+
+need=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+have=$(cargo --version | awk '{print $2}')
+if [ "$(printf '%s\n%s\n' "$need" "$have" | sort -V | head -1)" != "$need" ]; then
+  echo "This needs Rust $need or newer and you have $have. Get a newer one from https://rustup.rs, or use the AppImage."
+  exit 1
+fi
 
 echo "Building (release)…"
 PHOSPHOR_NETWORK_HELPER="$HELPER" cargo build --release --locked

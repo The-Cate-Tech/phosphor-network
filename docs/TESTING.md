@@ -14,6 +14,26 @@ the rules with the real helper and counts packets. It refuses to report a
 pass if its packet counters don't work, and reports IPv6 checks as
 *skipped* (not passed) on a kernel without IPv6. CI runs it on every push.
 
+### Tested for 0.1.2 (2026-12-27)
+
+Virtual machines with their own kernels, simulated Wi-Fi radios
+(`mac80211_hwsim`), a WireGuard VPN, and a second radio in its own namespace
+as the phone. The real window was clicked with xdotool.
+
+| | Rocky 10.3 (RPM, firewalld, SELinux enforcing) | Debian 13 (AppImage) | Debian 13 (Flatpak) | Arch (AppImage) |
+|---|---|---|---|---|
+| Set Up | not needed | pass | pass | pass |
+| Start with Wi-Fi switched off, phone joins, web and DNS through the VPN | pass | pass | pass | pass |
+| VPN drops: no internet, 0 hotspot packets outside the VPN | pass | pass | pass (no packet count) | pass |
+| Panic without a password, restore | pass | pass | panic only | not run |
+| Block and unblock | not run | pass | not run | not run |
+| Direct with this PC's VPN up | pass | pass | not run | not run |
+| WPA3, password with `:` and `\` | not run | pass | not run | not run |
+| `tests/leak-test.sh` | 39 of 39 on RHEL 10.3's image | not run | | 41 of 41, with IPv6 |
+
+Not covered: real Wi-Fi hardware, 5 GHz, suspend and resume, a full RHEL
+desktop (needs a subscription).
+
 ## Manual checklist (on real hardware)
 
 Record the adapter, driver and distro with each run.
@@ -35,7 +55,7 @@ Record the adapter, driver and distro with each run.
 
 ### Devices
 - [ ] The phone appears with its name, address and growing data counts.
-- [ ] Block: it drops off and can't rejoin usefully. Unblock: it works again.
+- [ ] Block: it stays on the Wi-Fi network and nothing loads. Unblock: it works again at once.
 
 ### Panic
 - [ ] Panic: status red; phone stays connected, no internet.

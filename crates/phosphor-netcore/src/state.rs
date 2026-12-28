@@ -24,11 +24,15 @@ pub struct State {
     pub before_panic: Option<Mode>,
     /// Seconds since 1970 when the rules were loaded.
     pub applied_at: u64,
+    /// Direct mode loosens the wired interface's reverse-path filter while
+    /// it runs; this is the value to put back.
+    #[serde(default)]
+    pub saved_rp_filter: Option<(String, String)>,
 }
 
 impl State {
     pub fn read_from(p: &Path) -> Option<State> {
-        let text = std::fs::read_to_string(p).ok()?;
+        let text = crate::read_host(p)?;
         let s: State = serde_json::from_str(&text).ok()?;
         // Never trust the file further than a plan that still validates.
         s.plan.checked().ok()?;
@@ -73,6 +77,7 @@ mod tests {
             },
             before_panic: None,
             applied_at: 1_797_000_000,
+            saved_rp_filter: None,
         };
         std::fs::write(&p, s.to_json()).unwrap();
         assert_eq!(State::read_from(&p), Some(s.clone()));

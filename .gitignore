@@ -1,3 +1,7 @@
 target/
 dist/
 *.swp
+build-aux/appimage/work/
+flatpak-build/
+.flatpak-builder/
+repo/

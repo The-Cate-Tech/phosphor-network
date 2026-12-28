@@ -5,6 +5,7 @@
 //! The GUI never runs as root. Reading is unprivileged; every change to
 //! the firewall goes through the helper via polkit.
 
+use crate::helper::{self, Installed};
 use crate::settings::Settings;
 use crate::snapshot::{self, Snapshot};
 use crate::theme::{Look, Themer};
@@ -22,66 +23,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub const APP_ID: &str = "io.github.the_cate_tech.PhosphorNetwork";
-
-/// Where the privileged helper is installed. Packagers set
-/// PHOSPHOR_NETWORK_HELPER at build time if their libexec differs.
-pub const HELPER: &str = match option_env!("PHOSPHOR_NETWORK_HELPER") {
-    Some(p) => p,
-    None => "/usr/libexec/phosphor-network-helper",
-};
-
-/// Run the helper through polkit. Blocking; call off the UI thread.
-fn helper(args: &[String]) -> Result<String, String> {
-    if !std::path::Path::new(HELPER).exists() {
-        return Err(format!(
-            "The helper isn't installed ({HELPER}). Install the app with install.sh or a package first."
-        ));
-    }
-    let out = std::process::Command::new("pkexec")
-        .arg(HELPER)
-        .args(args)
-        .output()
-        .map_err(|e| format!("pkexec: {e} (polkit is needed for this step)"))?;
-    match out.status.code() {
-        Some(0) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
-        Some(126) | Some(127) => Err("Cancelled. Nothing was changed.".into()),
-        _ => Err(String::from_utf8_lossy(&out.stderr)
-            .trim()
-            .trim_start_matches("phosphor-network-helper: ")
-            .to_string()),
-    }
-}
-
-fn helper_args(plan: &Plan) -> Vec<String> {
-    let mut a: Vec<String> = vec![
-        "apply".into(),
-        "--mode".into(),
-        plan.mode.id().into(),
-        "--hotspot".into(),
-        plan.hotspot.clone(),
-    ];
-    for (flag, v) in [
-        ("--vpn", &plan.vpn),
-        ("--uplink", &plan.uplink),
-        ("--dns", &plan.dns),
-    ] {
-        if let Some(v) = v {
-            a.push(flag.into());
-            a.push(v.clone());
-        }
-    }
-    for m in &plan.blocked {
-        a.push("--block".into());
-        a.push(m.clone());
-    }
-    if !plan.isolate_host {
-        a.push("--no-isolate".into());
-    }
-    if !plan.block_dot {
-        a.push("--allow-dot".into());
-    }
-    a
-}
 
 pub struct Ui {
     win: adw::ApplicationWindow,
@@ -105,7 +46,7 @@ pub struct Ui {
     start: gtk::Button,
     panic: gtk::Button,
     dev_group: adw::PreferencesGroup,
-    dev_rows: RefCell<Vec<gtk::Widget>>,
+    dev_rows: RefCell<Vec<DevRow>>,
     adapters_page: adw::PreferencesPage,
     adapter_groups: RefCell<Vec<adw::PreferencesGroup>>,
     snap: RefCell<Option<Snapshot>>,
@@ -117,14 +58,19 @@ pub struct Ui {
     refreshing: Cell<bool>,
     filling: Cell<bool>,
     demo: bool,
-    leases: RefCell<Option<String>>,
-    leases_at: Cell<u64>,
-    /// When the last helper job succeeded. polkit keeps an authorization
-    /// for about five minutes (auth_admin_keep); device names are only
-    /// fetched through the helper inside that window, so the app never
-    /// raises a password prompt on its own.
-    authed_at: Cell<u64>,
+    /// What the person picked by hand in this run. Automatic choices
+    /// never count, so a better automatic choice can still replace them.
+    pick_radio: RefCell<Option<String>>,
+    pick_vpn: RefCell<Option<String>>,
+    pick_uplink: RefCell<Option<String>>,
     themer: Themer,
+}
+
+/// One line in the device list. Kept and updated in place, so a click is
+/// never lost to a refresh.
+struct DevRow {
+    key: (String, String, bool),
+    row: adw::ActionRow,
 }
 
 fn combo(title: &str, subtitle: &str) -> adw::ComboRow {
@@ -138,9 +84,7 @@ fn combo(title: &str, subtitle: &str) -> adw::ComboRow {
 fn set_items(row: &adw::ComboRow, labels: &[String], select: Option<usize>) {
     let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
     row.set_model(Some(&gtk::StringList::new(&refs)));
-    if let Some(i) = select {
-        row.set_selected(i as u32);
-    }
+    row.set_selected(select.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32));
 }
 
 fn esc(s: &str) -> String {
@@ -212,7 +156,7 @@ pub fn build(app: &adw::Application, demo: bool, page: Option<String>) {
     let band = combo("Band", "");
     let security = combo(
         "Security",
-        "WPA2 works with every device. WPA3 is stronger; some older devices can't join.",
+        "WPA3 is stronger, but some older devices can't join",
     );
     set_items(
         &security,
@@ -339,19 +283,25 @@ pub fn build(app: &adw::Application, demo: bool, page: Option<String>) {
         .build();
     header.pack_end(&menu_btn);
 
+    let byline = gtk::Label::new(Some(crate::BYLINE));
+    byline.add_css_class("pn-byline");
+    byline.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
     let banner = adw::Banner::new("");
+    banner.set_use_markup(false);
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&stack));
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
     view.add_top_bar(&banner);
     view.set_content(Some(&toasts));
+    view.add_bottom_bar(&byline);
 
     let win = adw::ApplicationWindow::builder()
         .application(app)
         .title("Phosphor Network")
         .default_width(760)
-        .default_height(860)
+        .default_height(880)
         .content(&view)
         .build();
     win.set_icon_name(Some(APP_ID));
@@ -404,23 +354,34 @@ pub fn build(app: &adw::Application, demo: bool, page: Option<String>) {
         refreshing: Cell::new(false),
         filling: Cell::new(false),
         demo,
-        leases: RefCell::new(None),
-        leases_at: Cell::new(0),
-        authed_at: Cell::new(0),
+        pick_radio: RefCell::new(None),
+        pick_vpn: RefCell::new(None),
+        pick_uplink: RefCell::new(None),
         themer,
     });
 
     // The saved password (kept by NetworkManager), or a fresh random one.
-    let saved = if demo {
-        None
+    // Off the UI thread: some distros ask for permission here.
+    if demo {
+        ui.pass.set_text("k7fm-x2pd-9hqa-tw4c");
     } else {
-        hotspot::saved_passphrase()
-    };
-    ui.pass.set_text(&match saved {
-        Some(p) => p,
-        None if demo => "k7fm-x2pd-9hqa-tw4c".into(),
-        None => hotspot::random_passphrase().unwrap_or_default(),
-    });
+        glib::spawn_future_local(glib::clone!(
+            #[strong]
+            ui,
+            async move {
+                let p = gio::spawn_blocking(|| {
+                    hotspot::exists()
+                        .then(hotspot::saved_passphrase)
+                        .flatten()
+                        .or_else(|| hotspot::random_passphrase().ok())
+                })
+                .await;
+                if ui.pass.text().is_empty() {
+                    ui.pass.set_text(&p.ok().flatten().unwrap_or_default());
+                }
+            }
+        ));
+    }
 
     // ---- signals -----------------------------------------------------
     ui.start.connect_clicked(glib::clone!(
@@ -449,11 +410,38 @@ pub fn build(app: &adw::Application, demo: bool, page: Option<String>) {
     ui.radio.connect_selected_notify(glib::clone!(
         #[strong]
         ui,
-        move |_| {
+        move |row| {
             if !ui.filling.get() {
+                *ui.pick_radio.borrow_mut() = Ui::selected(row, &ui.radios);
                 ui.fill_bands();
             }
         }
+    ));
+    ui.vpn.connect_selected_notify(glib::clone!(
+        #[strong]
+        ui,
+        move |row| {
+            if !ui.filling.get() {
+                *ui.pick_vpn.borrow_mut() = Ui::selected(row, &ui.vpns);
+            }
+        }
+    ));
+    ui.uplink.connect_selected_notify(glib::clone!(
+        #[strong]
+        ui,
+        move |row| {
+            if !ui.filling.get() {
+                *ui.pick_uplink.borrow_mut() = Ui::selected(row, &ui.uplinks);
+            }
+        }
+    ));
+    ui.banner.connect_button_clicked(glib::clone!(
+        #[strong]
+        ui,
+        move |_| ui.job(
+            || helper::setup().inspect(|_| snapshot::forget_slow_facts()),
+            "The helper is set up."
+        )
     ));
     report_btn.connect_clicked(glib::clone!(
         #[strong]
@@ -494,7 +482,7 @@ pub fn build(app: &adw::Application, demo: bool, page: Option<String>) {
                 .application_name("Phosphor Network")
                 .application_icon(APP_ID)
                 .version(env!("CARGO_PKG_VERSION"))
-                .developer_name("Dennis Walter Godowsky")
+                .developer_name("Dennis Godowsky, a.k.a. Cate-Tech")
                 .copyright("© 2026 Dennis Walter Godowsky")
                 .license_type(gtk::License::Gpl30)
                 .website("https://github.com/The-Cate-Tech/phosphor-network")
@@ -527,7 +515,20 @@ pub fn build(app: &adw::Application, demo: bool, page: Option<String>) {
 
 impl Ui {
     fn toast(&self, msg: &str) {
-        self.toasts.add_toast(adw::Toast::new(msg));
+        let t = adw::Toast::new(msg);
+        t.set_use_markup(false);
+        self.toasts.add_toast(t);
+    }
+
+    /// Something went wrong: a dialog that stays until it's read. (A toast
+    /// cuts long text to one line and is gone in five seconds.)
+    fn problem(&self, msg: &str) {
+        if msg.starts_with("Cancelled") {
+            return self.toast(msg);
+        }
+        let d = adw::AlertDialog::new(Some("That didn't work"), Some(msg));
+        d.add_responses(&[("close", "Close")]);
+        d.present(Some(&self.win));
     }
 
     fn selected(row: &adw::ComboRow, names: &RefCell<Vec<String>>) -> Option<String> {
@@ -547,40 +548,11 @@ impl Ui {
             return;
         }
         let blocked = self.settings.borrow().blocked.clone();
-        let cached = self.leases.borrow().clone();
-        let now = phosphor_netcore::state::now();
-        let stale = now.saturating_sub(self.leases_at.get()) > 30
-            && now.saturating_sub(self.authed_at.get()) < 240;
         let ui = self.clone();
         glib::spawn_future_local(async move {
-            let result = gio::spawn_blocking(move || {
-                let mut leases = cached;
-                let mut fetched = false;
-                let mut snap = snapshot::gather(leases.as_deref(), &blocked);
-                // The DHCP lease file is root-only on some systems. If device
-                // names are missing, ask the helper for them (read-only), at
-                // most every 30 s, and only while polkit still holds the
-                // authorization from the last job (no prompt).
-                let nameless = snap
-                    .devices
-                    .iter()
-                    .any(|d| d.hostname.is_none() && !d.blocked);
-                if nameless && stale && snap.state.is_some() && snap.hotspot_iface.is_some() {
-                    fetched = true;
-                    if let Ok(text) = helper(&["leases".to_string()]) {
-                        leases = Some(text);
-                        snap = snapshot::gather(leases.as_deref(), &blocked);
-                    }
-                }
-                (snap, leases, fetched)
-            })
-            .await;
+            let result = gio::spawn_blocking(move || snapshot::gather(&blocked, true)).await;
             ui.refreshing.set(false);
-            if let Ok((snap, leases, fetched)) = result {
-                if fetched {
-                    ui.leases_at.set(phosphor_netcore::state::now());
-                    *ui.leases.borrow_mut() = leases;
-                }
+            if let Ok(snap) = result {
                 ui.apply(snap);
             }
         });
@@ -605,12 +577,28 @@ impl Ui {
         self.status_text.set_text(&snap.status.explanation());
 
         // Banner: what stops the app from working at all.
+        let can_setup = helper::bundle_dir().is_some();
+        let mut button = None;
         let problem = if !snap.nm_running {
             Some("NetworkManager isn't running. The hotspot needs it.".to_string())
+        } else if let Some(e) = &snap.adapter_error {
+            Some(e.clone())
+        } else if let Some(e) = snap.wifi_blocker {
+            Some(e.to_string())
+        } else if !snap.has_dnsmasq {
+            Some("dnsmasq isn't installed. NetworkManager needs it to give hotspot devices an address.".into())
+        } else if snap.helper != Installed::Yes {
+            button = can_setup.then_some("Set Up…");
+            Some(if snap.helper == Installed::Missing {
+                helper::missing_text()
+            } else {
+                helper::outdated_text()
+            })
         } else {
-            snap.adapter_error.clone()
+            None
         };
         self.banner.set_title(problem.as_deref().unwrap_or(""));
+        self.banner.set_button_label(button);
         self.banner.set_revealed(problem.is_some() && !self.demo);
 
         // Lists that feed the combo rows.
@@ -626,7 +614,10 @@ impl Ui {
         if first
             || prev
                 .as_ref()
-                .map(|p| p.devices != snap.devices)
+                .map(|p| {
+                    p.devices != snap.devices
+                        || p.hotspot_iface.is_some() != snap.hotspot_iface.is_some()
+                })
                 .unwrap_or(true)
         {
             self.rebuild_devices(&snap.devices, snap.hotspot_iface.is_some());
@@ -634,6 +625,8 @@ impl Ui {
 
         // Buttons and form.
         let running = snap.hotspot_iface.is_some();
+        let was_running = prev.as_ref().is_some_and(|p| p.hotspot_iface.is_some());
+        self.sync_mode(&snap, running, was_running);
         let busy = self.busy.get();
         self.start.set_label(if running {
             "Stop hotspot"
@@ -653,14 +646,18 @@ impl Ui {
             Some("No Wi-Fi adapter here can host a hotspot. See the Adapters page.")
         });
         let in_panic = snap.status == Status::Panic;
-        self.panic.set_visible(running && snap.state.is_some());
+        let leftover = matches!(snap.status, Status::Leftover(_));
+        self.panic
+            .set_visible((running && snap.state.is_some()) || (leftover && !busy));
         self.panic.set_sensitive(!busy);
-        self.panic.set_label(if in_panic {
+        self.panic.set_label(if leftover {
+            "Remove leftover rules"
+        } else if in_panic {
             "Restore traffic"
         } else {
             "Panic: cut everything"
         });
-        if in_panic {
+        if in_panic || leftover {
             self.panic.remove_css_class("destructive-action");
         } else {
             self.panic.add_css_class("destructive-action");
@@ -669,6 +666,34 @@ impl Ui {
             w.set_sensitive(!running && !busy);
         }
         self.update_form_visibility();
+    }
+
+    /// While the hotspot runs, the form shows the mode that is really
+    /// loaded. Once it stops, the form goes back to VPN required: Direct
+    /// takes a deliberate click every time.
+    fn sync_mode(&self, snap: &Snapshot, running: bool, was_running: bool) {
+        let want = match &snap.state {
+            Some(s) if running => {
+                let m = match s.plan.mode {
+                    Mode::Panic => s.before_panic.unwrap_or(Mode::VpnRequired),
+                    m => m,
+                };
+                u32::from(m == Mode::Direct)
+            }
+            _ if was_running && !running => 0,
+            _ => return,
+        };
+        self.filling.set(true);
+        self.mode.set_selected(want);
+        self.filling.set(false);
+    }
+
+    /// The first of these wishes that is really available.
+    fn choose(names: &[String], wishes: &[Option<String>]) -> Option<usize> {
+        wishes
+            .iter()
+            .flatten()
+            .find_map(|w| names.iter().position(|n| n == w))
     }
 
     fn fill_choices(self: &Rc<Self>, snap: &Snapshot) {
@@ -691,10 +716,11 @@ impl Ui {
                 )
             })
             .collect();
-        let keep = Self::selected(&self.radio, &self.radios).unwrap_or(s.radio.clone());
-        let sel = names.iter().position(|n| *n == keep).unwrap_or(0);
+        let pick = self.pick_radio.borrow().clone();
+        let sel = Self::choose(&names, &[pick, Some(s.radio.clone())])
+            .or((!names.is_empty()).then_some(0));
         *self.radios.borrow_mut() = names;
-        set_items(&self.radio, &labels, Some(sel));
+        set_items(&self.radio, &labels, sel);
 
         let vpns: Vec<&ifaces::Iface> = snap.ifaces.iter().filter(|i| i.is_vpn()).collect();
         let names: Vec<String> = vpns.iter().map(|i| i.name.clone()).collect();
@@ -716,19 +742,14 @@ impl Ui {
                 )
             })
             .collect();
-        let keep = Self::selected(&self.vpn, &self.vpns)
-            .or((!s.vpn.is_empty()).then(|| s.vpn.clone()))
-            .or(ifaces::guess_vpn(
-                &snap.ifaces,
-                snap.internet_dev.as_deref(),
-            ));
-        let sel = keep
-            .and_then(|k| names.iter().position(|n| *n == k))
-            .unwrap_or(0);
+        let pick = self.pick_vpn.borrow().clone();
+        let guess = ifaces::guess_vpn(&snap.ifaces, snap.internet_dev.as_deref());
+        // No match means no selection: Tailscale is never chosen for you.
+        let sel = Self::choose(&names, &[pick, Some(s.vpn.clone()), guess]);
         *self.vpns.borrow_mut() = names;
-        set_items(&self.vpn, &labels, Some(sel));
-        self.vpn.set_subtitle(if self.vpns.borrow().is_empty() {
-            "No VPN interface found. Connect your VPN first."
+        set_items(&self.vpn, &labels, sel);
+        self.vpn.set_subtitle(if sel.is_none() {
+            "No VPN found. Connect your VPN and it appears here."
         } else {
             "Hotspot traffic may only leave through this"
         });
@@ -739,17 +760,15 @@ impl Ui {
             .filter(|i| i.kind == ifaces::Kind::Ethernet)
             .map(|i| i.name.clone())
             .collect();
-        let keep = Self::selected(&self.uplink, &self.uplinks)
-            .or((!s.uplink.is_empty()).then(|| s.uplink.clone()))
-            .or(if self.demo {
-                None
-            } else {
-                ifaces::guess_uplink(&snap.ifaces)
-            });
-        let sel = keep
-            .and_then(|k| names.iter().position(|n| *n == k))
-            .unwrap_or(0);
-        set_items(&self.uplink, &names, Some(sel));
+        let pick = self.pick_uplink.borrow().clone();
+        let guess = if self.demo {
+            None
+        } else {
+            ifaces::guess_uplink(&snap.ifaces)
+        };
+        let sel = Self::choose(&names, &[pick, Some(s.uplink.clone()), guess])
+            .or((!names.is_empty()).then_some(0));
+        set_items(&self.uplink, &names, sel);
         *self.uplinks.borrow_mut() = names;
 
         self.filling.set(false);
@@ -772,14 +791,29 @@ impl Ui {
         if has5 {
             labels.push(Band::Ghz5.label().to_string());
         }
-        let want5 = self.settings.borrow().band == Band::Ghz5 && has5;
+        // Keep what's selected now; the saved choice only counts at first.
+        let wanted = if self.band.model().is_none_or(|m| m.n_items() == 0) {
+            self.settings.borrow().band == Band::Ghz5
+        } else {
+            self.band.selected() == 1
+        };
+        let want5 = wanted && has5;
+        let in_use = snap.hotspot_iface.is_none()
+            && iface
+                .as_ref()
+                .is_some_and(|n| snap.ifaces.iter().any(|i| i.name == *n && i.is_up()));
+        self.radio.set_subtitle(if in_use {
+            "In use: starting the hotspot takes this PC off its Wi-Fi network"
+        } else {
+            "The radio that hosts the hotspot"
+        });
         self.filling.set(true);
         set_items(&self.band, &labels, Some(if want5 { 1 } else { 0 }));
         self.filling.set(false);
         self.band.set_subtitle(if has5 {
-            "2.4 GHz reaches further and works with everything. 5 GHz is faster at short range."
+            "2.4 GHz reaches further, 5 GHz is faster"
         } else {
-            "This adapter can only host on 2.4 GHz (see the Adapters page for why)"
+            "Only 2.4 GHz here (see the Adapters page)"
         });
     }
 
@@ -796,9 +830,44 @@ impl Ui {
 
     // ---- devices and adapters lists ------------------------------------
 
+    fn device_line(d: &Device) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(ip) = &d.ip {
+            parts.push(ip.clone());
+        }
+        if d.hostname.is_some() {
+            parts.push(d.mac.clone());
+        }
+        if d.connected_secs.is_some() || d.rx_bytes + d.tx_bytes > 0 {
+            parts.push(format!(
+                "↓ {}  ↑ {}",
+                devices::human_bytes(d.tx_bytes),
+                devices::human_bytes(d.rx_bytes)
+            ));
+        }
+        if let Some(s) = d.connected_secs {
+            parts.push(devices::human_duration(s));
+        }
+        parts.join("  ·  ")
+    }
+
     fn rebuild_devices(self: &Rc<Self>, devs: &[Device], running: bool) {
-        for w in self.dev_rows.borrow_mut().drain(..) {
-            self.dev_group.remove(&w);
+        let key = |d: &Device| (d.mac.clone(), d.display_name(), d.blocked);
+        // Same devices as before: only update the numbers, in place.
+        {
+            let rows = self.dev_rows.borrow();
+            if !devs.is_empty()
+                && rows.len() == devs.len()
+                && rows.iter().zip(devs).all(|(r, d)| r.key == key(d))
+            {
+                for (r, d) in rows.iter().zip(devs) {
+                    r.row.set_subtitle(&esc(&Self::device_line(d)));
+                }
+                return;
+            }
+        }
+        for r in self.dev_rows.borrow_mut().drain(..) {
+            self.dev_group.remove(&r.row);
         }
         let mut rows = Vec::new();
         if devs.is_empty() {
@@ -811,30 +880,16 @@ impl Ui {
                 .build();
             row.add_css_class("pn-dim");
             self.dev_group.add(&row);
-            rows.push(row.upcast());
+            rows.push(DevRow {
+                key: Default::default(),
+                row,
+            });
         }
         for d in devs {
-            let mut parts: Vec<String> = Vec::new();
-            if let Some(ip) = &d.ip {
-                parts.push(ip.clone());
-            }
-            if d.hostname.is_some() {
-                parts.push(d.mac.clone());
-            }
-            if d.connected_secs.is_some() || d.rx_bytes + d.tx_bytes > 0 {
-                parts.push(format!(
-                    "↓ {}  ↑ {}",
-                    devices::human_bytes(d.tx_bytes),
-                    devices::human_bytes(d.rx_bytes)
-                ));
-            }
-            if let Some(s) = d.connected_secs {
-                parts.push(devices::human_duration(s));
-            }
             // Names come from the devices themselves: always escaped.
             let row = adw::ActionRow::builder()
                 .title(esc(&d.display_name()))
-                .subtitle(esc(&parts.join("  ·  ")))
+                .subtitle(esc(&Self::device_line(d)))
                 .build();
             row.add_css_class("pn-readout");
             if d.blocked {
@@ -852,7 +907,7 @@ impl Ui {
             ));
             row.add_suffix(&btn);
             self.dev_group.add(&row);
-            rows.push(row.upcast());
+            rows.push(DevRow { key: key(d), row });
         }
         *self.dev_rows.borrow_mut() = rows;
     }
@@ -1024,16 +1079,15 @@ impl Ui {
         glib::spawn_future_local(async move {
             let result = gio::spawn_blocking(work).await;
             ui.busy.set(false);
+            ui.settings.borrow_mut().blocked = Settings::load().blocked;
             match result {
                 Ok(Ok(())) => {
-                    ui.authed_at.set(phosphor_netcore::state::now());
-                    ui.leases_at.set(0);
                     if !done_msg.is_empty() {
                         ui.toast(done_msg);
                     }
                 }
-                Ok(Err(e)) => ui.toast(&e),
-                Err(_) => ui.toast("That step failed unexpectedly."),
+                Ok(Err(e)) => ui.problem(&e),
+                Err(_) => ui.problem("That step failed unexpectedly."),
             }
             ui.refresh();
         });
@@ -1044,15 +1098,17 @@ impl Ui {
             .snap
             .borrow()
             .as_ref()
-            .map(|s| s.hotspot_iface.is_some())
-            .unwrap_or(false);
-        if running {
+            .and_then(|s| s.hotspot_iface.clone().map(|i| (i, s.state.is_some())));
+        if let Some((iface, ours)) = running {
             self.job(
-                || {
-                    let _ = hotspot::down();
-                    // The rules go last, so there is never a moment with the
-                    // hotspot up and no rules.
-                    helper(&["clear".to_string()]).map(|_| ())
+                move || {
+                    // The rules go last, and only once the hotspot is really
+                    // off, so it never runs without them.
+                    hotspot::stop(&iface)?;
+                    if ours {
+                        helper::call(&["clear".to_string()])?;
+                    }
+                    Ok(())
                 },
                 "Hotspot stopped.",
             );
@@ -1063,26 +1119,61 @@ impl Ui {
             Ok((p, c))
         }) {
             Ok(v) => v,
-            Err(e) => return self.toast(&e),
+            Err(e) => return self.problem(&e),
         };
         self.remember(&plan, &cfg);
         self.job(
             move || {
+                if !phosphor_netcore::has_program("dnsmasq") {
+                    return Err("dnsmasq isn't installed. NetworkManager needs it to give hotspot devices an address. Install the \"dnsmasq\" package (\"dnsmasq-base\" on Debian), then start again.".into());
+                }
+                let vpn = plan.vpn.clone().unwrap_or_default();
+                if let (Mode::VpnRequired, Some(dns)) = (plan.mode, &plan.dns) {
+                    let ip: std::net::Ipv4Addr = dns.parse().map_err(|_| {
+                        format!("\"{dns}\" isn't an IPv4 address. Use something like 10.2.0.1, or leave the DNS field empty.")
+                    })?;
+                    if !ifaces::routed_through(&ip.to_string(), &vpn) {
+                        return Err(format!("The DNS server {ip} isn't reached through {vpn}, so the kill switch would block it and hotspot devices couldn't open any site. Leave the DNS field empty to use the VPN's own server."));
+                    }
+                }
                 if plan.mode == Mode::VpnRequired && plan.dns.is_none() {
-                    let vpn = plan.vpn.clone().unwrap_or_default();
                     plan.dns = Some(ifaces::guess_vpn_dns(&vpn).ok_or(
                         "Couldn't find the DNS server your VPN uses. Enter it in the DNS field (your VPN provider lists it), then start again.",
                     )?);
                 }
+                // 0. Is the adapter free and ready? Wi-Fi is often switched
+                //    off on a wired PC; this switches it on.
+                hotspot::prepare(&plan.hotspot)?;
                 // 1. Rules first. If this is cancelled, nothing starts.
-                helper(&helper_args(&plan.checked()?))?;
+                if let Err(e) = helper::call(&helper::apply_args(&plan.checked()?)) {
+                    if phosphor_netcore::state::State::read().is_some() {
+                        let _ = helper::call(&["clear".to_string()]);
+                    }
+                    return Err(e);
+                }
                 // 2. Then the hotspot. If it fails, take the rules back out.
                 let started = hotspot::delete()
                     .and_then(|_| crate::nm::add_connection(&cfg))
                     .and_then(|_| hotspot::up());
                 if let Err(e) = started {
-                    let _ = helper(&["clear".to_string()]);
-                    return Err(format!("The hotspot didn't start: {e}"));
+                    if hotspot::stop(&plan.hotspot).is_ok() {
+                        let _ = helper::call(&["clear".to_string()]);
+                    }
+                    // NetworkManager's own words, without its log-reading hint.
+                    let e = e
+                        .lines()
+                        .filter(|l| !l.starts_with("Hint:"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .replace("nmcli: Error: ", "");
+                    let tip = if cfg.security == Security::Wpa3 {
+                        " Not every adapter can host WPA3. Try WPA2."
+                    } else if cfg.band == Band::Ghz5 {
+                        " Not every adapter can host on 5 GHz. Try 2.4 GHz."
+                    } else {
+                        ""
+                    };
+                    return Err(format!("The hotspot didn't start. {e}{tip}"));
                 }
                 Ok(())
             },
@@ -1093,16 +1184,25 @@ impl Ui {
     fn panic_or_restore(self: &Rc<Self>) {
         let state = self.snap.borrow().as_ref().and_then(|s| s.state.clone());
         let Some(state) = state else { return };
-        if state.plan.mode == Mode::Panic {
+        let leftover = matches!(
+            self.snap.borrow().as_ref().map(|s| &s.status),
+            Some(Status::Leftover(_))
+        );
+        if leftover {
+            self.job(
+                || helper::call(&["clear".to_string()]).map(|_| ()),
+                "Leftover rules removed.",
+            );
+        } else if state.plan.mode == Mode::Panic {
             let mut plan = state.plan.clone();
             plan.mode = state.before_panic.unwrap_or(Mode::VpnRequired);
             self.job(
-                move || helper(&helper_args(&plan.checked()?)).map(|_| ()),
+                move || helper::call(&helper::apply_args(&plan.checked()?)).map(|_| ()),
                 "Traffic restored.",
             );
         } else {
             self.job(
-                || helper(&["panic".to_string()]).map(|_| ()),
+                || helper::call(&["panic".to_string()]).map(|_| ()),
                 "All hotspot traffic is cut.",
             );
         }
@@ -1113,29 +1213,41 @@ impl Ui {
         if self.demo {
             return self.toast("Demo: sample data only. Nothing on this system is changed.");
         }
-        {
-            let mut s = self.settings.borrow_mut();
-            s.blocked.retain(|m| *m != mac);
-            if block {
-                s.blocked.push(mac.clone());
-            }
-            s.save();
-        }
         let state = self.snap.borrow().as_ref().and_then(|s| s.state.clone());
-        if let Some(state) = state {
-            let mut plan = state.plan;
-            plan.blocked = self.settings.borrow().blocked.clone();
-            self.job(
-                move || helper(&helper_args(&plan.checked()?)).map(|_| ()),
-                if block {
-                    "Device blocked."
-                } else {
-                    "Device unblocked."
-                },
-            );
-        } else {
-            self.refresh();
+        let mut list = match &state {
+            Some(s) => s.plan.blocked.clone(),
+            None => self.settings.borrow().blocked.clone(),
+        };
+        list.retain(|m| *m != mac);
+        if block {
+            list.push(mac);
         }
+        let Some(state) = state else {
+            {
+                let mut s = self.settings.borrow_mut();
+                s.blocked = list;
+                s.save();
+            }
+            return self.refresh();
+        };
+        let mut plan = state.plan;
+        plan.blocked = list.clone();
+        // Remembered only once the rule is really loaded: a cancelled
+        // password must not leave a "Blocked" badge on an unblocked device.
+        self.job(
+            move || {
+                helper::call(&helper::apply_args(&plan.checked()?))?;
+                let mut s = Settings::load();
+                s.blocked = list;
+                s.save();
+                Ok(())
+            },
+            if block {
+                "Device blocked."
+            } else {
+                "Device unblocked."
+            },
+        );
     }
 
     fn confirm_direct(self: &Rc<Self>) {
@@ -1234,7 +1346,7 @@ impl Ui {
             if let Some(path) = res.ok().and_then(|f| f.path()) {
                 match std::fs::write(&path, &text) {
                     Ok(()) => ui.toast("Adapter report saved. Nothing was sent anywhere."),
-                    Err(e) => ui.toast(&format!("Couldn't save the report: {e}")),
+                    Err(e) => ui.problem(&format!("Couldn't save the report: {e}")),
                 }
             }
         });

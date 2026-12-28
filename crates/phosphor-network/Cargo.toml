@@ -15,3 +15,4 @@ adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 serde.workspace = true
 serde_json.workspace = true
 dirs = "6"
+libc.workspace = true

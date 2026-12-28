@@ -110,7 +110,7 @@ pub fn clean_hostname(h: &str) -> String {
         .collect()
 }
 
-/// Merge the three sources into one list, most data used first.
+/// Merge the three sources into one list, in a steady order.
 pub fn merge(
     mut stations: Vec<Device>,
     neigh: &BTreeMap<String, String>,
@@ -147,10 +147,15 @@ pub fn merge(
             });
         }
     }
-    stations.sort_by(|a, b| {
-        (b.rx_bytes + b.tx_bytes)
-            .cmp(&(a.rx_bytes + a.tx_bytes))
-            .then(a.mac.cmp(&b.mac))
+    // By name, blocked last. Never by data used: the list refreshes every
+    // few seconds, and rows that swap places get the wrong device blocked.
+    stations.sort_by_key(|d| {
+        (
+            d.blocked,
+            d.hostname.is_none(),
+            d.display_name().to_lowercase(),
+            d.mac.clone(),
+        )
     });
     stations
 }

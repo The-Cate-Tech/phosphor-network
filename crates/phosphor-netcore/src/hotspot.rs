@@ -117,28 +117,179 @@ pub fn nm_running() -> bool {
         .unwrap_or(false)
 }
 
-/// Parse `nmcli -t -f NAME,DEVICE connection show --active` and return
-/// the interface the hotspot connection is active on.
-pub fn parse_active(text: &str) -> Option<String> {
-    for line in text.lines() {
-        // Terse output escapes ':' inside values as '\:'. Our name has none.
-        if let Some(dev) = line.strip_prefix(&format!("{CONNECTION_ID}:")) {
-            if !dev.is_empty() {
-                return Some(dev.to_string());
-            }
-        }
-    }
-    None
+/// What NetworkManager says about one Wi-Fi adapter.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NmDevice {
+    /// 10 = unmanaged, 20 = unavailable, 30 and up = usable.
+    pub state: u32,
+    /// NetworkManager's own Wi-Fi support isn't installed.
+    pub plugin_missing: bool,
+    pub ap: Option<bool>,
 }
 
-/// The interface the hotspot is running on, if it is running.
-pub fn active_iface() -> Option<String> {
-    let out = crate::run(
-        "nmcli",
-        &["-t", "-f", "NAME,DEVICE", "connection", "show", "--active"],
+/// Parse `nmcli -t -e no -f GENERAL.STATE,GENERAL.NM-PLUGIN-MISSING,WIFI-PROPERTIES.AP device show X`.
+pub fn parse_nm_device(text: &str) -> NmDevice {
+    let mut d = NmDevice::default();
+    for (key, value) in text.lines().filter_map(|l| l.split_once(':')) {
+        let value = value.trim();
+        match key {
+            "GENERAL.STATE" => {
+                d.state = value
+                    .split_whitespace()
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0)
+            }
+            "GENERAL.NM-PLUGIN-MISSING" => d.plugin_missing = value == "yes",
+            "WIFI-PROPERTIES.AP" => d.ap = Some(value == "yes"),
+            _ => {}
+        }
+    }
+    d
+}
+
+pub fn nm_device(iface: &str) -> Option<NmDevice> {
+    crate::validate::iface(iface).ok()?;
+    // An adapter without the Wi-Fi plugin has no WIFI-PROPERTIES; asking
+    // for them there is an error, so they're asked for separately.
+    let show = |fields: &str| {
+        crate::run(
+            "nmcli",
+            &["-t", "-e", "no", "-f", fields, "device", "show", iface],
+        )
+    };
+    let mut text = show("GENERAL.STATE,GENERAL.NM-PLUGIN-MISSING").ok()?;
+    text.push_str(&show("WIFI-PROPERTIES").unwrap_or_default());
+    Some(parse_nm_device(&text))
+}
+
+/// `nmcli -t -f WIFI-HW,WIFI radio` as (hardware switch on, Wi-Fi on).
+/// A missing hardware switch counts as on.
+pub fn parse_radio(text: &str) -> (bool, bool) {
+    let mut f = text.trim().split(':');
+    let hw = f.next() != Some("disabled");
+    (hw, f.next() != Some("disabled"))
+}
+
+pub const PLUGIN_MISSING: &str = "Your Wi-Fi adapter is fine, but NetworkManager's Wi-Fi support isn't installed, so it can't start a hotspot. On Rocky, RHEL and Fedora, install the package \"NetworkManager-wifi\", restart the PC, then start again.";
+const SWITCHED_OFF: &str = "Wi-Fi is blocked by a hardware switch, a keyboard airplane-mode key or the BIOS. Turn it on there, then start again.";
+
+/// A reason this adapter can't host that the app can't fix by itself.
+pub fn blocker(iface: &str) -> Option<&'static str> {
+    if nm_device(iface).is_some_and(|d| d.plugin_missing) {
+        return Some(PLUGIN_MISSING);
+    }
+    let radio = crate::run("nmcli", &["-t", "-f", "WIFI-HW,WIFI", "radio"]).ok()?;
+    (!parse_radio(&radio).0).then_some(SWITCHED_OFF)
+}
+
+/// Get the adapter ready to host: switch Wi-Fi on if it's off (common on a
+/// wired PC), hand the adapter to NetworkManager if it isn't managing it,
+/// and wait until it's usable. Without this NetworkManager only says "no
+/// suitable device found".
+pub fn prepare(iface: &str) -> Result<(), String> {
+    crate::validate::iface(iface)?;
+    if !nm_running() {
+        return Err("NetworkManager isn't running. The hotspot needs it.".into());
+    }
+    if let Some(why) = blocker(iface) {
+        return Err(why.into());
+    }
+    let radio = crate::run("nmcli", &["-t", "-f", "WIFI-HW,WIFI", "radio"])?;
+    if !parse_radio(&radio).1 {
+        crate::run("nmcli", &["radio", "wifi", "on"]).map_err(|e| {
+            format!("Wi-Fi is switched off on this PC and couldn't be switched on. {e}")
+        })?;
+    }
+    let mut asked = false;
+    for _ in 0..60 {
+        let d = nm_device(iface).ok_or(format!(
+            "NetworkManager doesn't know the adapter {iface}. Unplug it and plug it back in, or restart the PC."
+        ))?;
+        match d.state {
+            30.. => {
+                return if d.ap == Some(false) {
+                    Err(format!("NetworkManager says {iface} can't host a hotspot (no access-point support in its driver)."))
+                } else {
+                    Ok(())
+                };
+            }
+            // Someone told NetworkManager to leave this adapter alone.
+            0..=10 if !asked => {
+                asked = true;
+                crate::run("nmcli", &["device", "set", iface, "managed", "yes"]).map_err(|e| {
+                    format!("NetworkManager is set to leave {iface} alone, and that couldn't be changed. {e}")
+                })?;
+            }
+            _ => {}
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    Err(
+        if !crate::has_program("wpa_supplicant") && !crate::has_program("iwd") {
+            "wpa_supplicant isn't installed. NetworkManager needs it for Wi-Fi. Install the package \"wpa_supplicant\", then start again.".into()
+        } else {
+            format!("NetworkManager reports the adapter {iface} as unavailable. The driver or its firmware may not have loaded; \"journalctl -b -k\" shows why.")
+        },
     )
-    .ok()?;
-    parse_active(&out)
+}
+
+/// Every interface that is hosting a Wi-Fi network right now, from the
+/// text of `iw dev`. This sees hotspots started from the system settings
+/// or by other tools, not only this app's.
+pub fn parse_ap_ifaces(iw_dev: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current: Option<String> = None;
+    for line in iw_dev.lines().map(str::trim) {
+        if let Some(n) = line.strip_prefix("Interface ") {
+            current = Some(n.trim().to_string());
+        } else if line == "type AP" {
+            out.extend(current.take());
+        }
+    }
+    out
+}
+
+/// The interface a hotspot is running on. If there are several, the one
+/// this app's rules are for (`prefer`) comes first.
+pub fn active_iface(prefer: Option<&str>) -> Option<String> {
+    let list = parse_ap_ifaces(&crate::run("iw", &["dev"]).ok()?);
+    prefer
+        .and_then(|p| list.iter().find(|i| *i == p).cloned())
+        .or(list.into_iter().next())
+}
+
+/// Stop whatever hotspot runs on `iface`, and make sure it really stopped.
+pub fn stop(iface: &str) -> Result<(), String> {
+    crate::validate::iface(iface)?;
+    let _ = down();
+    let on = || active_iface(Some(iface)).as_deref() == Some(iface);
+    if on() {
+        // Not this app's connection (started from system settings).
+        let _ = crate::run("nmcli", &["device", "disconnect", iface]);
+    }
+    for _ in 0..20 {
+        if !on() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    Err(format!(
+        "The hotspot on {iface} didn't stop, so its firewall rules were left in place. Try again, or stop it where it was started."
+    ))
+}
+
+/// May this user save system-wide connections without a password? Yes on
+/// Rocky, RHEL, Fedora and Arch; no on Debian.
+pub fn may_save_for_everyone() -> bool {
+    crate::run(
+        "nmcli",
+        &["-t", "-f", "PERMISSION,VALUE", "general", "permissions"],
+    )
+    .is_ok_and(|o| {
+        o.lines()
+            .any(|l| l == "org.freedesktop.NetworkManager.settings.modify.system:yes")
+    })
 }
 
 pub fn exists() -> bool {
@@ -170,6 +321,9 @@ pub fn saved_passphrase() -> Option<String> {
         "nmcli",
         &[
             "-s",
+            // Without this, ':' and '\\' in a password come back escaped.
+            "-e",
+            "no",
             "-g",
             "802-11-wireless-security.psk",
             "connection",
@@ -179,26 +333,9 @@ pub fn saved_passphrase() -> Option<String> {
         ],
     )
     .ok()?;
-    let p = out.trim().to_string();
+    // Only the line end: a password may begin or end with a space.
+    let p = out.trim_end_matches(['\n', '\r']).to_string();
     (!p.is_empty()).then_some(p)
-}
-
-/// The saved network name.
-pub fn saved_ssid() -> Option<String> {
-    let out = crate::run(
-        "nmcli",
-        &[
-            "-g",
-            "802-11-wireless.ssid",
-            "connection",
-            "show",
-            "id",
-            CONNECTION_ID,
-        ],
-    )
-    .ok()?;
-    let s = out.trim().to_string();
-    (!s.is_empty()).then_some(s)
 }
 
 #[cfg(test)]
@@ -217,12 +354,23 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_active_hotspot() {
-        let t = "Wired connection 1:eno1\nPhosphor Hotspot:wlp5s0\nproton:proton0\n";
-        assert_eq!(parse_active(t).as_deref(), Some("wlp5s0"));
-        assert_eq!(parse_active("Wired connection 1:eno1\n"), None);
-        assert_eq!(parse_active("Phosphor Hotspot:\n"), None);
-        assert_eq!(parse_active("Not Phosphor Hotspot:wlan0\n"), None);
+    fn finds_any_access_point() {
+        let t = "phy#1\n\tInterface wlp9s0\n\t\tifindex 5\n\t\ttype managed\nphy#0\n\tUnnamed/non-netdev interface\n\t\ttype P2P-device\n\tInterface wlp5s0\n\t\tssid Hotspot\n\t\ttype AP\n\t\tchannel 6 (2437 MHz)\n";
+        assert_eq!(parse_ap_ifaces(t), vec!["wlp5s0"]);
+        assert!(parse_ap_ifaces("phy#0\n\tInterface wlan0\n\t\ttype managed\n").is_empty());
+    }
+
+    #[test]
+    fn reads_what_networkmanager_says() {
+        let d = parse_nm_device(
+            "GENERAL.STATE:20 (unavailable)\nGENERAL.NM-PLUGIN-MISSING:no\nWIFI-PROPERTIES.WEP:yes\nWIFI-PROPERTIES.AP:yes\n",
+        );
+        assert_eq!((d.state, d.plugin_missing, d.ap), (20, false, Some(true)));
+        let d = parse_nm_device("GENERAL.STATE:10 (unmanaged)\nGENERAL.NM-PLUGIN-MISSING:yes\n");
+        assert_eq!((d.state, d.plugin_missing, d.ap), (10, true, None));
+        assert_eq!(parse_radio("enabled:disabled\n"), (true, false));
+        assert_eq!(parse_radio("disabled:enabled\n"), (false, true));
+        assert_eq!(parse_radio("missing:enabled\n"), (true, true));
     }
 
     #[test]

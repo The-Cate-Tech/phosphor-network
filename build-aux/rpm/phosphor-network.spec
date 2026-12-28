@@ -3,14 +3,14 @@
 #
 # Builds offline from the vendored source tarball:
 #   dnf install rpm-build cargo rust gtk4-devel libadwaita-devel desktop-file-utils
-#   rpmbuild -ta phosphor-network-0.1.1-vendored.tar.gz
+#   rpmbuild -ta phosphor-network-0.1.2-vendored.tar.gz
 #
 # The vendored tarball is made with `cargo vendor` (see docs/DECISIONS.md D14).
 
 %global debug_package %{nil}
 
 Name:           phosphor-network
-Version:        0.1.1
+Version:        0.1.2
 Release:        1%{?dist}
 Summary:        A Wi-Fi hotspot that can only leave through your VPN
 License:        GPL-3.0-or-later AND MIT AND Apache-2.0
@@ -18,15 +18,21 @@ URL:            https://github.com/The-Cate-Tech/phosphor-network
 Source0:        %{name}-%{version}-vendored.tar.gz
 
 ExclusiveArch:  x86_64 aarch64
-BuildRequires:  cargo >= 1.88
-BuildRequires:  rust >= 1.88
+BuildRequires:  cargo >= 1.92
+BuildRequires:  rust >= 1.92
 BuildRequires:  gcc
 BuildRequires:  pkgconfig(gtk4) >= 4.14
 BuildRequires:  pkgconfig(libadwaita-1) >= 1.5
 BuildRequires:  desktop-file-utils
 Requires:       gtk4 >= 4.14
 Requires:       libadwaita >= 1.5
+# GTK 4 stops at start without it but never asks for it.
+Requires:       libglvnd-gles
 Requires:       NetworkManager
+Requires:       NetworkManager-wifi
+Requires:       wpa_supplicant
+# NetworkManager starts it to give hotspot devices their addresses.
+Requires:       dnsmasq
 Requires:       iw
 Requires:       nftables
 Requires:       iproute
@@ -81,6 +87,10 @@ fi
 %{_datadir}/icons/hicolor/*/apps/io.github.the_cate_tech.PhosphorNetwork.*
 
 %changelog
+* Sun Dec 27 2026 Dennis Walter Godowsky - 0.1.2-1
+- Bug fixes from a full audit (see CHANGELOG.md).
+- Require dnsmasq, NetworkManager-wifi and wpa_supplicant: without them the hotspot never starts.
+
 * Mon Dec 21 2026 Dennis Walter Godowsky - 0.1.1-1
 - New icon: Ethernet plug and cable, "Network" and a wrench in phosphor green.
 

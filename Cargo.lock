@@ -509,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "phosphor-netcore"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -518,11 +518,12 @@ dependencies = [
 
 [[package]]
 name = "phosphor-network"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dirs",
  "gtk4",
  "libadwaita",
+ "libc",
  "phosphor-netcore",
  "serde",
  "serde_json",
@@ -530,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "phosphor-network-helper"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "phosphor-netcore",

@@ -101,6 +101,7 @@ fn base_css(look: Look) -> String {
 .pn-badge.pn-problem {{ color: {danger}; border-color: {danger}; }}
 .pn-badge.pn-blockedbadge {{ color: {danger}; border-color: {danger}; }}
 .pn-warn {{ color: {warn}; }}
+.pn-byline {{ font-size: 0.72em; color: {dim}; padding: 3px 12px; }}
 .pn-dim {{ color: {dim}; }}
 "#
     )

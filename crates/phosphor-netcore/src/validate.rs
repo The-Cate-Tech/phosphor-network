@@ -10,9 +10,10 @@ pub fn iface(name: &str) -> Result<&str, String> {
         && name.len() <= 15
         && name != "."
         && name != ".."
+        && !name.starts_with('-')
         && name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.');
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.=+".contains(&b));
     if ok {
         Ok(name)
     } else {
@@ -62,6 +63,9 @@ mod tests {
         assert!(iface("wlan0").is_ok());
         assert!(iface("wlp4s0").is_ok());
         assert!(iface("proton0").is_ok());
+        // wg-quick allows these two; a leading dash would look like an option.
+        assert!(iface("wg-US+1=a").is_ok());
+        assert!(iface("-rf").is_err());
         assert!(iface("").is_err());
         assert!(iface("..").is_err());
         assert!(iface("a234567890123456").is_err());

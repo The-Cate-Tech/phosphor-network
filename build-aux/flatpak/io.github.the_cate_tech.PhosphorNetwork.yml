@@ -1,0 +1,64 @@
+# Flatpak manifest for Phosphor Network.
+#
+#   flatpak run org.flatpak.Builder --user --install --install-deps-from=flathub \
+#       --force-clean flatpak-build build-aux/flatpak/io.github.the_cate_tech.PhosphorNetwork.yml
+#   flatpak run io.github.the_cate_tech.PhosphorNetwork
+#
+# Be honest about the sandbox: this app's whole job is this PC's firewall and
+# hotspot. It runs nmcli, iw, ip and pkexec on the real system through
+# org.freedesktop.Flatpak, and with that permission the sandbox is NOT a
+# security boundary. It does have no network permission: the app itself makes
+# no connections. The root helper must live on the real system, so the app
+# offers "Set Up" on first start. Details: docs/PACKAGING.md.
+#
+# Build-time network lets cargo fetch crates. Flathub forbids that; generate
+# cargo-sources.json before submitting there.
+
+id: io.github.the_cate_tech.PhosphorNetwork
+runtime: org.gnome.Platform
+runtime-version: "50"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: phosphor-network
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # Creating the hotspot connection (the Wi-Fi password goes over D-Bus).
+  - --system-talk-name=org.freedesktop.NetworkManager
+  # nmcli, iw, ip and pkexec on the real system.
+  - --talk-name=org.freedesktop.Flatpak
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/phosphor-network/cargo
+    CARGO_TERM_COLOR: never
+
+modules:
+  - name: phosphor-network
+    buildsystem: simple
+    build-options:
+      build-args:
+        - --share=network
+    build-commands:
+      - cargo build --release --locked
+      - install -Dm755 target/release/phosphor-network /app/bin/phosphor-network
+      - install -Dm755 target/release/phosphor-network-helper /app/libexec/phosphor-network/phosphor-network-helper
+      - install -Dm644 data/io.github.the_cate_tech.PhosphorNetwork.policy /app/libexec/phosphor-network/io.github.the_cate_tech.PhosphorNetwork.policy
+      # The helper runs on the real system: refuse to ship one that needs a newer glibc than Rocky 10 has (2.39).
+      - build-aux/check-glibc.sh target/release/phosphor-network-helper 2.39
+      - install -Dm644 data/io.github.the_cate_tech.PhosphorNetwork.desktop /app/share/applications/io.github.the_cate_tech.PhosphorNetwork.desktop
+      - install -Dm644 data/io.github.the_cate_tech.PhosphorNetwork.metainfo.xml /app/share/metainfo/io.github.the_cate_tech.PhosphorNetwork.metainfo.xml
+      - install -Dm644 data/icons/hicolor/scalable/apps/io.github.the_cate_tech.PhosphorNetwork.svg /app/share/icons/hicolor/scalable/apps/io.github.the_cate_tech.PhosphorNetwork.svg
+      - for z in 16 24 32 48 64 128 256 512; do install -Dm644 data/icons/hicolor/${z}x${z}/apps/io.github.the_cate_tech.PhosphorNetwork.png /app/share/icons/hicolor/${z}x${z}/apps/io.github.the_cate_tech.PhosphorNetwork.png; done
+      - install -Dm644 -t /app/share/licenses/phosphor-network LICENSE TRADEMARKS.md docs/LICENSING.md
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - dist

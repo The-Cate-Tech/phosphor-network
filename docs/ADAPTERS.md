@@ -53,6 +53,18 @@ iw list | grep -A12 'Supported interface modes'
 iw list | grep -A10 'valid interface combinations'
 ```
 
+## "No suitable device found"
+
+NetworkManager says this when it can't use an adapter that the kernel sees.
+Since 0.1.2 the app sorts out the first two by itself and explains the rest:
+
+| Cause | What happens |
+|---|---|
+| Wi-Fi is switched off (common on a wired PC) | the app switches it on |
+| NetworkManager was told to ignore the adapter | the app takes it over |
+| `NetworkManager-wifi` isn't installed (a minimal Rocky, or an upgrade from the 0.1.1 RPM) | the app names the package |
+| A hardware switch or the BIOS blocks the radio | the app says so |
+
 ## 5 GHz shows as unavailable
 
 If your radio supports 5 GHz but every 5 GHz channel is *no-IR*, it's

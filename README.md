@@ -61,24 +61,34 @@ goes up, down and away entirely:
 sudo tests/leak-test.sh
 ```
 
-29 checks, including: zero packets reach the wired side with the VPN down
-or deleted; DNS doesn't leak with the VPN down; blocked devices and panic
-pass nothing; hostile input is refused. CI runs it on every push.
+41 checks, including: zero packets reach the wired side with the VPN down
+or deleted; DNS and IPv6 don't leak; blocked devices and panic pass nothing;
+hostile input is refused. CI runs it on every push.
+
+0.1.2 was also tested in virtual machines on Rocky 10, Debian 13 and Arch,
+with simulated Wi-Fi radios, a WireGuard VPN and a second radio joining the
+hotspot as a phone ([docs/TESTING.md](docs/TESTING.md)).
 
 ## Install
 
-Rocky Linux / RHEL 10 (the main target), Fedora:
+**Rocky Linux / RHEL 10** (the main target): from the Phosphor repository, so
+it updates with `dnf` and GNOME Software. It brings along everything a
+hotspot needs, including NetworkManager's Wi-Fi support, which a minimal
+Rocky doesn't have.
 
 ```
-sudo dnf install cargo rust gtk4-devel libadwaita-devel NetworkManager iw nftables polkit
-./install.sh
+sudo dnf install https://the-cate-tech.github.io/phosphor-packages/phosphor-repo.rpm
+sudo dnf install phosphor-network
 ```
 
-`install.sh` builds the app and installs it to `/usr/local` (the helper to
-`/usr/libexec`, the polkit policy, the icon and the desktop entry). Remove
-it with `./install.sh --uninstall`. Packages (RPM, .deb, AppImage, Arch,
-Flatpak) are planned for the next release; see
-[docs/DECISIONS.md](docs/DECISIONS.md) (D14).
+**Any other distribution:** the AppImage or the Flatpak from the
+[releases page](https://github.com/The-Cate-Tech/phosphor-network/releases).
+Both offer to set up the root helper on first start. You also need
+NetworkManager, dnsmasq, iw, nftables and polkit. See
+[docs/PACKAGING.md](docs/PACKAGING.md).
+
+**From source:** `./install.sh` (the packages it needs are listed at the top
+of the file). Remove it with `./install.sh --uninstall`.
 
 ## Command line
 
@@ -102,6 +112,7 @@ phosphor-network --selftest
 | [ETHICS.md](docs/ETHICS.md) | Metadata only, your own devices |
 | [ADAPTERS.md](docs/ADAPTERS.md) | Adapter support, tiers, reports and the quirks format |
 | [HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) | The rules, line by line |
+| [PACKAGING.md](docs/PACKAGING.md) | RPM, AppImage, Flatpak, and what the last two can't do alone |
 | [LICENSING.md](docs/LICENSING.md) | Every dependency and how it's used |
 | [DECISIONS.md](docs/DECISIONS.md) | Numbered decisions, with reasons |
 | [TESTING.md](docs/TESTING.md) | Automated tests and the manual checklist |

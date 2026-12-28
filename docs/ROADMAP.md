@@ -5,10 +5,8 @@ Decision numbers point to [DECISIONS.md](DECISIONS.md).
 
 ## 0.2
 
-- **Packages (D14).** The RPM is the reference package; the .deb and the Arch
-  PKGBUILD follow it. AppImage and Flatpak are poor fits for a root helper with
-  a system-wide polkit policy: if they are offered, their docs say plainly what
-  they can't do.
+- **Packages.** RPM, AppImage and Flatpak ship from 0.1.2. The .deb and the Arch
+  PKGBUILD are still to come.
 - **Connection timeline (D16).** Which device talked to what, sampled from
   conntrack. Needs no eBPF privileges; misses very short connections.
 - **Phosphor (PHOSPHOR.md).** The local-model assistant reads status and can
@@ -19,8 +17,6 @@ Decision numbers point to [DECISIONS.md](DECISIONS.md).
 
 - **eBPF timeline (D16)**, if conntrack's accuracy isn't enough. Any eBPF code
   must carry a GPL-compatible licence.
-- **A D-Bus service with per-job polkit actions (D12)**, replacing the
-  one-password-per-session helper.
 
 ## Waiting on Dennis
 

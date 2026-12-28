@@ -10,7 +10,7 @@ Godowsky. The names and icon: see TRADEMARKS.md.
 | NetworkManager | GPL-2.0-or-later (daemon) | Over D-Bus (`AddConnection`) and through `nmcli` as a separate program. |
 | dnsmasq | GPL-2.0-only or GPL-3.0 | Started by NetworkManager for DHCP in shared mode. Never called by this app. |
 | nftables (`nft`) | GPL-2.0-only | Run by the helper as a separate program; rules passed on stdin. |
-| iw | ISC | Run as a separate program to read adapter capabilities and stations; by the helper to disconnect blocked devices. |
+| iw | ISC | Run as a separate program to read adapter capabilities and stations. |
 | iproute2 (`ip`) | GPL-2.0-or-later | Run as a separate program to read routes and neighbours. |
 | polkit (`pkexec`) | LGPL-2.0-or-later (libpolkit), GPL for pkexec | Runs the helper. |
 | util-linux `logger` | Public domain / BSD | Journals helper actions. |

@@ -22,10 +22,8 @@ pub mod validate;
 /// Run a program with a fixed, safe search path and return its stdout.
 /// `Err` carries a short human-readable reason.
 pub fn run(program: &str, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new(program)
+    let out = host_command(program)
         .args(args)
-        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
-        .env("LC_ALL", "C")
         .output()
         .map_err(|e| format!("{program}: {e}"))?;
     if out.status.success() {
@@ -33,5 +31,50 @@ pub fn run(program: &str, args: &[&str]) -> Result<String, String> {
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
         Err(format!("{program}: {}", err.trim()))
+    }
+}
+
+pub const SAFE_PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// Running inside the Flatpak sandbox?
+pub fn sandboxed() -> bool {
+    std::path::Path::new("/.flatpak-info").exists()
+}
+
+/// A command that runs on the real system. Inside Flatpak the sandbox has
+/// no nmcli, iw or pkexec, so it goes through `flatpak-spawn --host`.
+pub fn host_command(program: &str) -> std::process::Command {
+    if sandboxed() {
+        let mut c = std::process::Command::new("flatpak-spawn");
+        c.arg("--host")
+            .arg(format!("--env=PATH={SAFE_PATH}"))
+            .arg("--env=LC_ALL=C")
+            .arg(program);
+        c
+    } else {
+        let mut c = std::process::Command::new(program);
+        c.env("PATH", SAFE_PATH).env("LC_ALL", "C");
+        c
+    }
+}
+
+/// Read a small text file from the real system (the sandbox hides /run,
+/// /etc and parts of /sys).
+pub fn read_host(path: &std::path::Path) -> Option<String> {
+    if sandboxed() {
+        run("cat", &["--", &path.to_string_lossy()]).ok()
+    } else {
+        std::fs::read_to_string(path).ok()
+    }
+}
+
+/// Is this program installed on the real system?
+pub fn has_program(name: &str) -> bool {
+    if sandboxed() {
+        run("which", &[name]).is_ok()
+    } else {
+        SAFE_PATH
+            .split(':')
+            .any(|d| std::path::Path::new(d).join(name).is_file())
     }
 }

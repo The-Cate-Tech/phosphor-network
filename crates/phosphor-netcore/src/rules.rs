@@ -189,6 +189,9 @@ pub fn ruleset(plan: &Plan) -> Result<String, String> {
                     "\t\tiifname \"{hs}\" udp dport 853 drop comment \"no DNS-over-QUIC\"\n"
                 ));
             }
+            // VPN tunnels carry smaller packets than Wi-Fi. Without this, some
+            // sites hang half-loaded on hotspot devices.
+            s.push_str("\t\ttcp flags syn tcp option maxseg size set rt mtu comment \"fit packets to the tunnel\"\n");
             s.push_str(&format!(
                 "\t\tiifname \"{hs}\" oifname \"{out}\" accept comment \"out: {label}\"\n"
             ));

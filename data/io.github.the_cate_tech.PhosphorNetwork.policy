@@ -3,24 +3,72 @@
   "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!--
-  Phosphor Network's privileged helper. pkexec only knows the program, not
-  its arguments, so one action covers the helper; the helper itself refuses
-  anything but its four jobs (apply, panic, clear, leases) and builds every
-  firewall rule from checked values. An administrator password is asked
-  once per session (auth_admin_keep).
+  Phosphor Network's privileged helper: one action per job. pkexec picks the
+  action by the program and its first argument (exec.argv1).
+
+  Needs an administrator password (kept for a few minutes): loading rules,
+  removing rules. Needs none, for the person at the keyboard only: the panic
+  switch (it can only cut traffic, never open it, and a password prompt has
+  no place in an emergency) and two read-only looks (device names, "are the
+  rules really loaded?").
 -->
 <policyconfig>
   <vendor>Cate-Tech</vendor>
   <vendor_url>https://github.com/The-Cate-Tech/phosphor-network</vendor_url>
   <icon_name>io.github.the_cate_tech.PhosphorNetwork</icon_name>
-  <action id="io.github.the_cate_tech.PhosphorNetwork.firewall">
-    <description>Change the Phosphor Network hotspot firewall rules</description>
-    <message>Phosphor Network needs to change the firewall rules that keep hotspot traffic inside your VPN.</message>
+  <action id="io.github.the_cate_tech.PhosphorNetwork.apply">
+    <description>Load the Phosphor Network hotspot firewall rules</description>
+    <message>Phosphor Network needs to load the firewall rules that control what hotspot devices can reach.</message>
     <defaults>
-      <allow_any>no</allow_any>
-      <allow_inactive>no</allow_inactive>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/phosphor-network-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">apply</annotate>
+  </action>
+  <action id="io.github.the_cate_tech.PhosphorNetwork.clear">
+    <description>Remove the Phosphor Network hotspot firewall rules</description>
+    <message>Phosphor Network needs to remove its hotspot firewall rules.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/phosphor-network-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">clear</annotate>
+  </action>
+  <action id="io.github.the_cate_tech.PhosphorNetwork.panic">
+    <description>Cut all hotspot traffic</description>
+    <message>Phosphor Network needs to cut all hotspot traffic.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/phosphor-network-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">panic</annotate>
+  </action>
+  <action id="io.github.the_cate_tech.PhosphorNetwork.leases">
+    <description>Read the names of devices on the hotspot</description>
+    <message>Phosphor Network wants to read the names of devices on your hotspot.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/phosphor-network-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">leases</annotate>
+  </action>
+  <action id="io.github.the_cate_tech.PhosphorNetwork.check">
+    <description>Check that the hotspot firewall rules are loaded</description>
+    <message>Phosphor Network wants to check its firewall rules.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/phosphor-network-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">check</annotate>
   </action>
 </policyconfig>

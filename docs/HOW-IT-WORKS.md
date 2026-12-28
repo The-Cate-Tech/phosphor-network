@@ -11,6 +11,8 @@
 
 ## Starting the hotspot
 
+0. The app gets the adapter ready: Wi-Fi switched on, managed by
+   NetworkManager, able to host.
 1. The app works out the plan: hotspot radio, VPN interface, wired
    interface, the VPN's DNS server, blocked devices, options.
 2. **Rules first.** The helper loads the firewall table through polkit. If
@@ -67,6 +69,13 @@ switch covers it too.
 
 In Direct mode DNS is answered by this PC.
 
+### Direct mode's route
+
+This PC's own default route may go into a VPN, and Direct must not. The
+helper adds `ip rule add priority 5177 iif <hotspot> lookup 5277`, with the
+wired gateway as the only route in table 5277. This PC's own traffic is not
+touched and stays in the VPN.
+
 ### input (traffic from hotspot devices to the PC)
 
 DHCP is always allowed (devices stay connected, even in panic). With "Keep
@@ -88,6 +97,12 @@ The app compares what it sees with what the helper recorded in
 - same, but VPN down or not carrying internet traffic (split tunnel) →
   **Blocked (VPN down)**
 - hotspot active but no rules for it → **Not enforced**
+- hotspot off but rules still loaded → **Off — rules still loaded**, with a
+  button to remove them
+
+"Hotspot active" means any interface in access-point mode, whoever started
+it. Every half minute the window also asks the helper whether the table is
+really in the kernel, in case another program flushed the firewall.
 
 ## Devices
 

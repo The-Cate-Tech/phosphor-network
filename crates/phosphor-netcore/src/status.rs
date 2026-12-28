@@ -11,6 +11,10 @@ use serde::Serialize;
 pub enum Status {
     /// The hotspot is off.
     Off,
+    /// The hotspot is off but this app's rules are still loaded on that
+    /// Wi-Fi interface (the hotspot was stopped from somewhere else, or
+    /// the PC went to sleep).
+    Leftover(String),
     /// Hotspot on, rules loaded, VPN up and carrying traffic.
     Protected,
     /// Hotspot on, rules loaded, but the VPN is down or isn't carrying
@@ -30,6 +34,7 @@ impl Status {
     pub fn title(&self) -> &'static str {
         match self {
             Status::Off => "Off",
+            Status::Leftover(_) => "Off — rules still loaded",
             Status::Protected => "Protected",
             Status::Blocked(_) => "Blocked (VPN down)",
             Status::Direct => "Direct — not protected",
@@ -41,6 +46,9 @@ impl Status {
     pub fn explanation(&self) -> String {
         match self {
             Status::Off => "The hotspot is off. Nothing is being shared.".into(),
+            Status::Leftover(iface) => format!(
+                "The hotspot was stopped outside this app. Its firewall rules are still on {iface} and can get in the way of normal Wi-Fi there. Remove them, or start the hotspot again."
+            ),
             Status::Protected => {
                 "Devices on the hotspot reach the internet only through your VPN.".into()
             }
@@ -54,7 +62,7 @@ impl Status {
                 "All hotspot traffic is cut. Devices stay connected to the Wi-Fi network and get nothing.".into()
             }
             Status::Unenforced => {
-                "The hotspot is running without this app's rules. Devices may be using your plain connection. Stop the hotspot, or start it again from here.".into()
+                "The hotspot is running without this app's rules. Devices may be using your plain connection. Stop it, then start it from here.".into()
             }
         }
     }
@@ -62,7 +70,7 @@ impl Status {
     /// CSS class for the status light.
     pub fn class(&self) -> &'static str {
         match self {
-            Status::Off => "pn-off",
+            Status::Off | Status::Leftover(_) => "pn-off",
             Status::Protected => "pn-protected",
             Status::Blocked(_) => "pn-blocked",
             Status::Direct => "pn-direct",
@@ -80,12 +88,21 @@ pub struct Observed {
     pub vpn_up: bool,
     /// Internet-bound traffic from this PC leaves through this interface.
     pub internet_dev: Option<String>,
+    /// The helper looked for the firewall table and it was gone (another
+    /// program flushed the firewall).
+    pub rules_missing: bool,
 }
 
 pub fn compute(state: Option<&State>, seen: &Observed) -> Status {
     let Some(hotspot) = &seen.hotspot_iface else {
-        return Status::Off;
+        return match state {
+            Some(s) if !seen.rules_missing => Status::Leftover(s.plan.hotspot.clone()),
+            _ => Status::Off,
+        };
     };
+    if seen.rules_missing {
+        return Status::Unenforced;
+    }
     let Some(state) = state.filter(|s| s.plan.hotspot == *hotspot) else {
         return Status::Unenforced;
     };
@@ -126,6 +143,7 @@ mod tests {
             },
             before_panic: None,
             applied_at: 0,
+            saved_rp_filter: None,
         }
     }
 
@@ -134,16 +152,22 @@ mod tests {
             hotspot_iface: hotspot.map(str::to_string),
             vpn_up,
             internet_dev: dev.map(str::to_string),
+            rules_missing: false,
         }
     }
 
     #[test]
     fn every_status() {
         let vpn = state(Mode::VpnRequired);
+        assert_eq!(compute(None, &seen(None, true, Some("wg0"))), Status::Off);
         assert_eq!(
             compute(Some(&vpn), &seen(None, true, Some("wg0"))),
-            Status::Off
+            Status::Leftover("wlan0".into())
         );
+        // The state file says loaded, but the table is gone: never "Protected".
+        let mut gone = seen(Some("wlan0"), true, Some("wg0"));
+        gone.rules_missing = true;
+        assert_eq!(compute(Some(&vpn), &gone), Status::Unenforced);
         assert_eq!(
             compute(Some(&vpn), &seen(Some("wlan0"), true, Some("wg0"))),
             Status::Protected

@@ -95,6 +95,36 @@ px only the plug is shown.
 DNS on the PC and nothing else, so a misbehaving device can't reach SSH,
 Jellyfin or file shares. One switch turns it off.
 
+**D20. One polkit action per job (replaces D12).** D12 was wrong: pkexec can
+tell jobs apart by their first argument (`exec.argv1`). Loading and removing
+rules ask for an administrator password. Panic asks for none, because it can
+only cut traffic and a password prompt has no place in an emergency. Two
+read-only looks (device names, "are the rules loaded?") ask for none either.
+This holds for the person at the keyboard; over SSH everything asks.
+
+**D21. Direct mode gets its own route.** With the PC's VPN up, the PC's
+default route goes into the VPN, and the kill switch dropped Direct traffic.
+Hotspot traffic now has a routing rule (priority 5177, table 5277) to the
+wired gateway, and the wired interface's `rp_filter` goes from strict to
+loose while Direct runs. Both are undone on every change and on Stop.
+
+**D22. Blocked devices stay on the Wi-Fi network.** Removing them at the
+driver level left wpa_supplicant believing they were still there, and an
+unblocked device couldn't rejoin. The rules already drop everything.
+
+**D23. The app gets the adapter ready.** NetworkManager's "no suitable device
+found" hides four different causes. Before starting, the app turns Wi-Fi on
+if it's off, takes over an unmanaged adapter, and names a missing package or
+a hardware switch.
+
+**D24. AppImage and Flatpak ship from 0.1.2 (replaces part of D14).**
+Dennis's choice. Both work through "Set Up" (docs/PACKAGING.md). The RPM in
+the Phosphor repository stays the reference.
+
+**D25. On Debian the hotspot connection belongs to the user.** Saving a
+system-wide connection needs a second password there. The user's own
+connection doesn't; the hotspot then stops at logout.
+
 ## Open for Dennis
 
 1. D2: keep the split from Shield, or fold Shield in?

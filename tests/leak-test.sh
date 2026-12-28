@@ -15,7 +15,7 @@
 # a packet could leak out the wired side it would get an answer, and a
 # counter on the isp side would see it.
 #
-# Needs root, iproute2, nftables, ping, python3. Touches nothing outside
+# Needs root, a VM or container is fine, iproute2, nftables, ping, python3. Touches nothing outside
 # its own namespaces except /run/phosphor-network/state.json.
 #
 #   sudo tests/leak-test.sh [path/to/phosphor-network-helper]
@@ -213,11 +213,44 @@ in_r ip link set wg0 up; in_r ip route add default via 10.2.0.1 dev wg0 metric 5
 v=$(vpn); ping4
 check "Direct mode never uses the VPN path" "[ $(vpn) = $v ]"
 
-echo "== 9. Bad input and cleanup"
+echo "== 9. Direct mode while this PC's own VPN is connected (RHEL's strict rp_filter)"
+helper clear; in_r sysctl -qw net.ipv4.conf.eno1.rp_filter=1
+helper apply --mode vpn --hotspot wlan0 --vpn wg0 --uplink eno1 --dns 10.2.0.1
+helper apply --mode direct --hotspot wlan0 --uplink eno1
+v=$(vpn); b=$(isp); ping4; r=$?
+check "the VPN is this PC's own route" "in_r ip route get 1.1.1.1 | grep -q 'dev wg0'"
+check "a hotspot device still has internet, over the wired side" "[ $r = 0 ] && [ $(isp) -gt $b ] && [ $(vpn) = $v ]"
+b=$(isp); in_r ping -c 1 -W 1 -q 1.1.1.1 >/dev/null 2>&1; r=$?
+check "this PC's own traffic stays in the VPN" "[ $r = 0 ] && [ $(isp) = $b ]"
+helper panic; helper apply --mode panic --hotspot wlan0 --uplink eno1 --block "$MAC"
+check "blocking a device during a panic keeps the mode to return to" "grep -q '\"before_panic\": \"direct\"' /run/phosphor-network/state.json"
+b=$(isp); ping4; r=$?
+check "panic from Direct cuts everything" "[ $r != 0 ] && [ $(isp) = $b ]"
+helper apply --mode vpn --hotspot wlan0 --vpn wg0 --uplink eno1 --dns 10.2.0.1
+b=$(isp); ping4; r=$?
+check "back to VPN required: only the VPN carries traffic" "[ $r = 0 ] && [ $(isp) = $b ]"
+check "Direct's routing is gone and rp_filter is strict again" "[ -z \"$(in_r ip rule show priority 5177)\" ] && [ $(in_r cat /proc/sys/net/ipv4/conf/eno1/rp_filter) = 1 ]"
+
+echo "== 10. Small-packet tunnels, and rules removed behind our back"
+in_r ip link set wg0 mtu 1420
+in_v timeout 3 python3 -c "
+import socket
+s=socket.socket(); s.setsockopt(1,2,1); s.bind(('1.1.1.1',8443)); s.listen(1); c,_=s.accept()
+print(c.getsockopt(6,2))" > /tmp/$P.mss & sleep 0.7
+in_c python3 -c "
+import socket,time
+s=socket.socket(); s.settimeout(2); s.connect(('1.1.1.1',8443)); time.sleep(0.3)"; wait $!
+check "TCP packet size is lowered to fit the tunnel" "[ $(cat /tmp/$P.mss) -le 1380 ]"; rm -f /tmp/$P.mss
+check "check says loaded" "[ $(helper check) = loaded ]"
+in_r nft flush ruleset
+check "check notices when another program flushed the firewall" "[ $(helper check) = missing ]"
+
+echo "== 11. Bad input and cleanup"
 check "a hostile interface name is refused" "! helper apply --mode vpn --hotspot 'wlan0\"; accept' --vpn wg0 --dns 10.2.0.1 2>/dev/null"
 check "VPN mode without a VPN is refused" "! helper apply --mode vpn --hotspot wlan0 --dns 10.2.0.1 2>/dev/null"
 check "VPN mode with the wired interface as 'VPN' is refused" "! helper apply --mode vpn --hotspot wlan0 --vpn eno1 --uplink eno1 --dns 10.2.0.1 2>/dev/null"
-check "clear removes the table" "helper clear && ! in_r nft list table inet phosphor_network >/dev/null 2>&1"
+helper apply --mode direct --hotspot wlan0 --uplink eno1
+check "clear removes the table and the routing" "helper clear && [ -z \"\$(in_r ip rule show priority 5177)\" ] && ! in_r nft list table inet phosphor_network >/dev/null 2>&1"
 check "clear twice is fine" "helper clear"
 check "the state file is gone" "[ ! -e /run/phosphor-network/state.json ]"
 
