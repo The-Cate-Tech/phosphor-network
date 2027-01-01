@@ -119,6 +119,10 @@ phosphor-network --selftest
 | [ROADMAP.md](docs/ROADMAP.md) | What's planned for 0.2 and later, and what's waiting on a decision |
 | [PHOSPHOR.md](docs/PHOSPHOR.md) | How Phosphor (the local-model assistant) will use it |
 
+## AI assistance
+
+Written with AI assistance (Claude, by Anthropic). Dennis Godowsky decides what it does and answers for it. Details: [AI-POLICY.md](AI-POLICY.md).
+
 ## License
 
 GPL-3.0-or-later. Copyright © 2026 Dennis Walter Godowsky. The names and
